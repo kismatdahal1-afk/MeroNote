@@ -7,6 +7,8 @@
  * logged — the backend pending record already holds the bcrypt password hash.
  */
 
+import { normalizeRegistrationEmail } from "./registrationRules";
+
 export const OTP_LENGTH = 6;
 export const INITIAL_RESEND_COOLDOWN_SECONDS = 60;
 /** OTP validity window in seconds (UX display only; the backend enforces it). */
@@ -53,6 +55,31 @@ export function clearPendingEmail(): void {
   } catch {
     // Nothing to clean.
   }
+}
+
+export interface ResolvedOtpEmail {
+  email: string;
+  /** True when the email came from the post-OAuth redirect query. */
+  fromQuery: boolean;
+}
+
+/**
+ * Choose the pending verification email: backend OAuth redirect query first,
+ * then navigation state, then the sessionStorage fallback. Only the email is
+ * ever carried in the query — never an OTP, password, or token.
+ */
+export function resolveOtpEmail(input: {
+  queryEmail?: string | null;
+  stateEmail?: unknown;
+  storedEmail?: string;
+}): ResolvedOtpEmail {
+  const fromQuery = typeof input.queryEmail === "string" ? normalizeRegistrationEmail(input.queryEmail) : "";
+  if (fromQuery) return { email: fromQuery, fromQuery: true };
+  if (typeof input.stateEmail === "string") {
+    const fromState = normalizeRegistrationEmail(input.stateEmail);
+    if (fromState) return { email: fromState, fromQuery: false };
+  }
+  return { email: normalizeRegistrationEmail(input.storedEmail ?? ""), fromQuery: false };
 }
 
 /** Record when the current OTP was issued (defaults to now). */
@@ -113,6 +140,14 @@ export function isValidOtpFormat(otp: string): boolean {
  */
 export function shouldAutoSubmitOtp(otp: string, busy: boolean, lastAutoSubmitted = ""): boolean {
   return !busy && isValidOtpFormat(otp) && otp !== lastAutoSubmitted;
+}
+
+/**
+ * A 400 meaning this pending OTP can never be verified or resent again
+ * (expired, already consumed, or removed). Only a fresh registration helps.
+ */
+export function shouldRestartOtpFlow(status: number, message: string): boolean {
+  return status === 400 && /expired|already been used|no pending verification/i.test(message);
 }
 
 /**

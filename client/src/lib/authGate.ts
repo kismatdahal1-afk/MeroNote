@@ -1,10 +1,10 @@
 /**
  * Auth transition generation guard (F2 race hardening).
  *
- * Every authentication transition (login / register / logout / refresh /
- * session invalidation) opens a new generation via `begin()`. An async
- * completion may write auth state only while `isCurrent(seq)` still holds
- * for the generation it captured at start. A stale completion — a login
+ * Every authentication state transition (login / OTP verification / logout /
+ * refresh / session invalidation) opens a new generation via `begin()`. An
+ * async completion may write auth state only while `isCurrent(seq)` still
+ * holds for the generation it captured at start. A stale completion — a login
  * that resolves after a logout, a /me that resolves after a user switch —
  * is dropped instead of overwriting the newer state.
  *

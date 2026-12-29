@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   PASSWORD_MISMATCH_MESSAGE,
   PASSWORD_STRENGTH_MESSAGE,
+  PASSWORD_TOO_LONG_MESSAGE,
   PASSWORD_TOO_SHORT_MESSAGE,
   PASSWORD_WHITESPACE_MESSAGE,
   validateRegistrationPassword,
@@ -33,7 +34,7 @@ describe("validateRegistrationPassword", () => {
     expect(validateRegistrationPassword("", "")).toBe(PASSWORD_TOO_SHORT_MESSAGE);
     expect(validateRegistrationPassword(`Aa1!${"x".repeat(124)}`, `Aa1!${"x".repeat(124)}`)).toBeNull();
     expect(validateRegistrationPassword(`Aa1!${"x".repeat(125)}`, `Aa1!${"x".repeat(125)}`)).toBe(
-      PASSWORD_TOO_SHORT_MESSAGE,
+      PASSWORD_TOO_LONG_MESSAGE,
     );
   });
 

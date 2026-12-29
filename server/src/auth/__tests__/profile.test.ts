@@ -1,9 +1,10 @@
 /**
- * Step 7 profile integration tests (isolated in-memory MongoDB).
+ * Phase 3 profile integration tests (isolated in-memory MongoDB).
  *
- * Verifies the Google picture → user document → /me → frontend type chain:
- * exposure on /me, picture-validation variants, and create-only profile
- * policy (re-login never rewrites name/picture). No live Google, no prod DB.
+ * Verifies the Google picture → pending signup → OTP user creation → /me →
+ * frontend type chain: exposure on /me, picture-validation variants, and the
+ * create-only profile policy (re-login never rewrites name/picture). No live
+ * Google, no prod DB.
  */
 
 import { MongoMemoryServer } from "mongodb-memory-server";
@@ -11,18 +12,26 @@ import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { env } from "../../config/env";
+import { sendRegistrationOtpEmail } from "../../email/gmail";
+import { OAuthTransaction } from "../../models/oauthTransaction.model";
+import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { User } from "../../models/user.model";
 import { RefreshToken } from "../../models/refreshToken.model";
-import { googleCallback, me } from "../auth.controller";
-import { OAUTH_STATE_COOKIE, exchangeGoogleCode, verifyGoogleIdentity } from "../google";
+import { me } from "../controllers/session.controller";
+import { googleCallback } from "../google/google.controller";
+import { OAUTH_STATE_COOKIE, exchangeGoogleCode, verifyGoogleIdentity } from "../google/google.oauth";
+import { startGoogleOAuth } from "../google/google.service";
+import { verifyRegistration } from "../registration/registration.controller";
 
-vi.mock("../google", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../google")>();
+vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));
+vi.mock("../google/google.oauth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../google/google.oauth")>();
   return { ...actual, exchangeGoogleCode: vi.fn(), verifyGoogleIdentity: vi.fn() };
 });
 
 const mockedExchange = exchangeGoogleCode as unknown as ReturnType<typeof vi.fn>;
 const mockedVerify = verifyGoogleIdentity as unknown as ReturnType<typeof vi.fn>;
+const mockedSend = sendRegistrationOtpEmail as unknown as ReturnType<typeof vi.fn>;
 
 interface FakeRes {
   statusCode: number;
@@ -66,15 +75,30 @@ function fakeRes(): FakeRes {
   return res;
 }
 
-const VALID_STATE = "c".repeat(64);
+function fakeReq(input: {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  cookies?: Record<string, string>;
+} = {}): Request {
+  return {
+    body: input.body ?? {},
+    query: input.query ?? {},
+    cookies: input.cookies ?? {},
+  } as unknown as Request;
+}
 
 function loginAs(userId: string): Request {
   return { user: { id: userId, role: "USER" } } as unknown as Request;
 }
 
-function callbackReq(sub: string, identity: Record<string, unknown>): Request {
-  mockedExchange.mockResolvedValue("id-token");
-  mockedVerify.mockResolvedValue({
+async function runGoogleCallback(
+  intent: "login" | "signup",
+  sub: string,
+  identity: Record<string, unknown>,
+): Promise<FakeRes> {
+  const { state } = await startGoogleOAuth(intent);
+  mockedExchange.mockResolvedValueOnce("id-token");
+  mockedVerify.mockResolvedValueOnce({
     sub,
     email: "profile@example.com",
     emailVerified: true,
@@ -82,35 +106,51 @@ function callbackReq(sub: string, identity: Record<string, unknown>): Request {
     picture: "https://pics.test/photo.png",
     ...identity,
   });
-  return {
-    query: { code: "auth-code", state: VALID_STATE },
-    cookies: { [OAUTH_STATE_COOKIE]: VALID_STATE },
-  } as unknown as Request;
+  const res = fakeRes();
+  await googleCallback(
+    fakeReq({
+      query: { code: "auth-code", state },
+      cookies: { [OAUTH_STATE_COOKIE]: state },
+    }),
+    res as unknown as Response,
+  );
+  return res;
+}
+
+function lastSentOtp(): string {
+  const calls = mockedSend.mock.calls;
+  return (calls[calls.length - 1][0] as { otp: string }).otp;
 }
 
 let mongo: MongoMemoryServer;
 const savedEnv = { ...env };
+const savedPepper = process.env.OTP_PEPPER;
+const savedJwtSecret = process.env.JWT_SECRET;
 
 beforeAll(async () => {
+  process.env.OTP_PEPPER = "profile-test-pepper";
+  process.env.JWT_SECRET = "profile-test-secret";
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   await User.ensureIndexes();
   await RefreshToken.ensureIndexes();
+  await PendingRegistration.ensureIndexes();
+  await OAuthTransaction.ensureIndexes();
   env.clientUrl = "https://app.test";
   env.googleClientId = "test-client-id";
   env.googleClientSecret = "test-client-secret";
   env.googleCallbackUrl = "https://api.test/api/auth/google/callback";
+  env.jwtSecret = "profile-test-secret";
   env.jwtExpiresDays = 7;
   env.nodeEnv = "test";
 }, 60000);
 
 afterAll(async () => {
-  env.clientUrl = savedEnv.clientUrl;
-  env.googleClientId = savedEnv.googleClientId;
-  env.googleClientSecret = savedEnv.googleClientSecret;
-  env.googleCallbackUrl = savedEnv.googleCallbackUrl;
-  env.jwtExpiresDays = savedEnv.jwtExpiresDays;
-  env.nodeEnv = savedEnv.nodeEnv;
+  Object.assign(env, savedEnv);
+  if (savedPepper === undefined) delete process.env.OTP_PEPPER;
+  else process.env.OTP_PEPPER = savedPepper;
+  if (savedJwtSecret === undefined) delete process.env.JWT_SECRET;
+  else process.env.JWT_SECRET = savedJwtSecret;
   await mongoose.disconnect();
   await mongo.stop();
 });
@@ -118,7 +158,13 @@ afterAll(async () => {
 beforeEach(async () => {
   await User.deleteMany({});
   await RefreshToken.deleteMany({});
+  await PendingRegistration.deleteMany({});
+  await OAuthTransaction.deleteMany({});
   vi.clearAllMocks();
+  mockedSend.mockReset();
+  mockedSend.mockResolvedValue(undefined);
+  mockedExchange.mockReset();
+  mockedVerify.mockReset();
 });
 
 describe("/me profile exposure", () => {
@@ -180,12 +226,22 @@ describe("picture validation variants on Google creation", () => {
   ];
 
   for (const { label, picture, stored } of cases) {
-    it(`stores ${stored ?? "nothing"} for ${label} picture`, async () => {
-      const res = fakeRes();
-      await googleCallback(callbackReq(`sub-${label.replace(/[^a-z]/g, "")}`, { picture }), res as unknown as Response);
-      expect(res.redirectUrl).toBe("https://app.test/");
+    it(`stores ${stored ?? "nothing"} for ${label} picture after OTP verification`, async () => {
+      const sub = `sub-${label.replace(/[^a-z]/g, "")}`;
+      const callbackRes = await runGoogleCallback("signup", sub, { picture });
+      expect(callbackRes.redirectUrl).toBe("https://app.test/register/verify?email=profile%40example.com");
+      expect(await User.countDocuments()).toBe(0);
+
+      const verifyRes = fakeRes();
+      await verifyRegistration(
+        fakeReq({ body: { email: "profile@example.com", otp: lastSentOtp() } }),
+        verifyRes as unknown as Response,
+      );
+      expect(verifyRes.statusCode).toBe(201);
+
       const doc = await User.findOne({ email: "profile@example.com" }).lean().exec();
       expect(doc).not.toBeNull();
+      expect(doc?.googleId).toBe(sub);
       expect((doc as { profileImageUrl?: string } | null)?.profileImageUrl).toBe(stored);
     });
   }
@@ -200,12 +256,13 @@ describe("create-only profile policy", () => {
       googleId: "sub-stable",
       profileImageUrl: "https://pics.test/original.png",
     });
-    const res = fakeRes();
-    await googleCallback(
-      callbackReq("sub-stable", { email: "stable@example.com", name: "Changed Name", picture: "https://pics.test/new.png" }),
-      res as unknown as Response,
-    );
+    const res = await runGoogleCallback("login", "sub-stable", {
+      email: "stable@example.com",
+      name: "Changed Name",
+      picture: "https://pics.test/new.png",
+    });
     expect(res.redirectUrl).toBe("https://app.test/");
+    expect(res.cookies.meronote_session?.options.httpOnly).toBe(true);
     const doc = await User.findOne({ email: "stable@example.com" }).lean().exec();
     expect((doc as { name?: string } | null)?.name).toBe("Original Name");
     expect((doc as { profileImageUrl?: string } | null)?.profileImageUrl).toBe("https://pics.test/original.png");

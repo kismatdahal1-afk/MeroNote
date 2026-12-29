@@ -1,13 +1,15 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
-import { env } from "../config/env";
+import { env } from "../../config/env";
+import type { SessionClaims } from "../types/auth.types";
 
 /**
  * Session tokens (JWT/HMAC — ratified Phase 3 decision).
  * Carried in an HttpOnly cookie, never in localStorage, never logged.
  *
  * F4 lifecycle: the access JWT is short-lived (minutes). Long-lived login
- * duration belongs to the rotating opaque refresh token (see refresh.ts),
- * whose lifetime comes from the remember-me/default day knobs below.
+ * duration belongs to the rotating opaque refresh token (see session
+ * service), whose lifetime comes from the remember-me/default day knobs below.
  */
 
 const SESSION_COOKIE = "meronote_session";
@@ -17,12 +19,8 @@ const ACCESS_TOKEN_MINUTES = 15;
 /** Refresh lifetime (days) for "Remember me" logins. */
 const REMEMBER_ME_DAYS = 30;
 
-export interface SessionClaims {
-  sub: string;
-  role: "USER" | "ADMIN";
-  /** F1 session epoch, stamped at issuance from users.sessionVersion. */
-  v: number;
-}
+const REFRESH_TOKEN_BYTES = 32;
+const FAMILY_ID_BYTES = 16;
 
 export function sessionCookieName(): string {
   return SESSION_COOKIE;
@@ -65,4 +63,18 @@ export function verifySessionToken(token: string): SessionClaims {
   // F1 safe deployment: tokens minted before the v claim existed behave as v=0.
   const version = typeof v === "number" ? v : 0;
   return { sub, role, v: version };
+}
+
+/** 256-bit opaque refresh token (hex). Raw value only ever lives in its cookie. */
+export function generateRefreshToken(): string {
+  return crypto.randomBytes(REFRESH_TOKEN_BYTES).toString("hex");
+}
+
+export function newRefreshFamilyId(): string {
+  return crypto.randomBytes(FAMILY_ID_BYTES).toString("hex");
+}
+
+/** One-way lookup value for refresh-token persistence. */
+export function hashRefreshToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
 }

@@ -54,7 +54,7 @@ export function loginWithNext(destination: string): string {
  */
 export const POST_LOGOUT_ENTRY = "/";
 
-export type EntryAuthStatus = "loading" | "guest" | "authed";
+export type EntryAuthStatus = "loading" | "guest" | "authed" | "error";
 export type EntryRole = "USER" | "ADMIN";
 
 /**
@@ -71,7 +71,7 @@ export function landingEntryTarget(state: {
   status: EntryAuthStatus;
   role: EntryRole;
 }): string | null {
-  if (state.status === "loading") return null;
+  if (state.status === "loading" || state.status === "error") return null;
   if (state.status === "authed") {
     return state.role === "ADMIN" ? "/admin" : "/dashboard";
   }

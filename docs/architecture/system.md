@@ -52,7 +52,9 @@ Full matrices: `database.md`, `../features/personalization.md`,
 - All personal endpoints derive `userId` from `req.user`; ADMIN has no
   cross-user access.
 - B2 credentials server-side only; presigned URLs never logged/cached.
-- Rate limits: login/register/refresh each isolated at 20/min.
+- Rate limits: login, registration OTP initiate/resend/verify, Google OAuth,
+  and refresh each isolated at 20/min; OTP email cooldown/send budgets are
+  enforced per-email in MongoDB.
 - CORS fixed origin + credentials; helmet; error masking in production.
 
 ## Important behavior

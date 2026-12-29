@@ -75,7 +75,8 @@ export default function Login() {
       }
       toast(`Welcome back, ${authed.name}`);
       const next = searchParams.get("next");
-      navigate(next && next.startsWith("/") ? next : homeForRole(authed.role));
+      const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : null;
+      navigate(safeNext ?? homeForRole(authed.role));
     } catch (err) {
       setError(err instanceof AuthError ? err.message : "Login failed. Please try again.");
     } finally {

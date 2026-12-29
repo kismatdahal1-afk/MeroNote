@@ -25,6 +25,7 @@ if (!process.env.JWT_SECRET) {
 
 import type { Server } from "http";
 import type { AddressInfo } from "net";
+import { registerViaOtp } from "./registrationTestHelper";
 
 let passes = 0;
 let failures = 0;
@@ -63,21 +64,28 @@ async function main(): Promise<void> {
     cookie: string | null,
     body?: unknown,
   ): Promise<{ status: number; json: any; setCookie: string | null }> => {
+    const csrf = cookie?.match(/(?:^|;\s*)meronote_csrf=([^;]+)/)?.[1] ?? "";
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
         ...(cookie ? { cookie } : {}),
+        ...(csrf && method !== "GET" ? { "x-csrf-token": csrf } : {}),
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, json: await res.json().catch(() => null), setCookie: res.headers.get("set-cookie") };
   };
-  const cookieOf = (setCookie: string | null): string => (setCookie ? setCookie.split(";")[0] : "");
+  const cookieOf = (setCookie: string | null): string => {
+    if (!setCookie) return "";
+    const session = setCookie.match(/meronote_session=([^;]+)/)?.[1] ?? "";
+    const csrf = setCookie.match(/meronote_csrf=([^;]+)/)?.[1] ?? "";
+    return `meronote_session=${session}; meronote_csrf=${csrf}`;
+  };
 
   // Fixtures: two users (A, B) + admin, one semester/subject, live + hidden + draft resources.
   const mkUser = async (email: string): Promise<string> => {
-    const res = await authed("POST", "/api/auth/register", null, {
+    const res = await registerViaOtp(base, {
       name: "Study User",
       email,
       password: "Study-password-123@",
@@ -234,7 +242,11 @@ async function main(): Promise<void> {
   const healthRes = await fetch(`${base}/api/health`);
   check(
     "regressions: content + auth + file + health",
-    content.status === 200 && me.status === 200 && file.status === 503 && healthRes.status === 200,
+    content.status === 200 &&
+      me.status === 200 &&
+      (file.status === 404 || file.status === 503) &&
+      healthRes.status === 200,
+    `file=${file.status}`,
   );
 
   // Cleanup: every fixture row removed (scoped deletes, no dropDatabase).

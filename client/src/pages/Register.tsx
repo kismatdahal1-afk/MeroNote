@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "../state/ToastProvider";
 import { useUser } from "../state/UserProvider";
 import { AuthError } from "../lib/authApi";
-import { validateRegistrationPassword } from "../lib/passwordRules";
+import { googleErrorMessage } from "../lib/googleAuth";
+import { normalizeRegistrationFields, validateRegistrationFields } from "../lib/registrationRules";
 import { saveOtpIssuedAt, savePendingEmail } from "../lib/otpFlow";
 import { AuthField, AuthFormError, AuthSubmit, PasswordField } from "../components/auth/AuthFields";
 
@@ -15,10 +16,31 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState("");
+  const [accountExists, setAccountExists] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { status, user, initiateRegister } = useUser();
+
+  // Consume a backend Google OAuth Signup `?error=` redirect exactly once,
+  // show it in the existing form-error UI, then drop only that query param.
+  useEffect(() => {
+    const code = searchParams.get("error");
+    const message = googleErrorMessage(code);
+    if (!message) return;
+    if (
+      code === "google_signup_exists" ||
+      code === "google_email_registered" ||
+      code === "google_pending_conflict"
+    ) {
+      setAccountExists(true);
+    }
+    setError(message);
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete("error");
+    setSearchParams(cleaned, { replace: true });
+  }, []);
 
   if (status === "authed" && user) {
     return <Navigate to={user.role === "ADMIN" ? "/admin" : "/dashboard"} replace />;
@@ -26,38 +48,33 @@ export default function Register() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim();
-    if (!trimmedName) {
-      setError("Please enter your name.");
+    if (busy) return;
+    const fields = normalizeRegistrationFields({ name, email, password, confirmPassword });
+    const validationError = validateRegistrationFields(fields);
+    if (validationError) {
+      setAccountExists(false);
+      setError(validationError);
       return;
     }
-    if (trimmedName.length > 80) {
-      setError("Name must be at most 80 characters.");
-      return;
-    }
-    if (!email.trim() || !password || !confirmPassword) {
-      setError("Please fill in name, email, password, and confirmation.");
-      return;
-    }
-    const passwordError = validateRegistrationPassword(password, confirmPassword);
-    if (passwordError) {
-      setError(passwordError);
-      return;
-    }
+    setAccountExists(false);
     setError("");
     setBusy(true);
     try {
-      // Step 5: initiation sends the OTP and creates no account/session.
-      // Only the email (non-sensitive routing context) leaves this page;
+      // Initiation sends the OTP and creates no account/session. Only the
+      // normalized email (non-sensitive routing context) leaves this page;
       // the password stays in component memory and is dropped on unmount.
-      const normalizedEmail = email.trim();
-      await initiateRegister(trimmedName, normalizedEmail, password, confirmPassword);
-      savePendingEmail(normalizedEmail);
+      await initiateRegister(fields.name, fields.email, fields.password, fields.confirmPassword);
+      savePendingEmail(fields.email);
       saveOtpIssuedAt();
       toast("Verification code sent. Check your email.");
-      navigate("/register/verify", { state: { email: normalizedEmail } });
+      navigate("/register/verify", { state: { email: fields.email } });
     } catch (err) {
-      setError(err instanceof AuthError ? err.message : "Registration failed. Please try again.");
+      if (err instanceof AuthError) {
+        if (err.status === 409) setAccountExists(true);
+        setError(err.message);
+      } else {
+        setError("Registration failed. Please try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -116,6 +133,15 @@ export default function Register() {
         />
 
         <AuthFormError message={error} />
+
+        {accountExists && (
+          <p className="text-center text-sm font-medium text-muted-foreground">
+            Already have an account?{" "}
+            <Link to="/login" className="font-semibold text-primary hover:underline">
+              Login
+            </Link>
+          </p>
+        )}
 
         <AuthSubmit busy={busy} busyLabel="Sending code..." disabled={busy || status === "loading"}>
           Create Account

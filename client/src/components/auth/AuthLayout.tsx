@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { googleOAuthUrl } from "../../lib/googleAuth";
+import { googleButtonLabel, googleOAuthUrl } from "../../lib/googleAuth";
 
 const ILLUSTRATION_SRC =
   "https://res.cloudinary.com/gcnv50p7/image/upload/v1790789711/object.png";
@@ -68,12 +68,21 @@ export function AuthLayout() {
   // Guards rapid re-clicks; the page unloads once navigation begins.
   const [redirecting, setRedirecting] = useState(false);
 
+  // Returning via browser back/forward cache (e.g. after cancelling Google)
+  // must clear the loading lock so the button is usable again.
+  useEffect(() => {
+    const resetOnPageShow = () => setRedirecting(false);
+    window.addEventListener("pageshow", resetOnPageShow);
+    return () => window.removeEventListener("pageshow", resetOnPageShow);
+  }, []);
+
   const startGoogle = () => {
     if (redirecting) return;
     setRedirecting(true);
     // Top-level navigation (not fetch): the backend sets the OAuth state
-    // cookie and redirects on to Google from there.
-    window.location.assign(googleOAuthUrl());
+    // cookie and redirects on to Google from there. Intent is fixed in the
+    // route so Login can never start a Signup flow or vice versa.
+    window.location.assign(googleOAuthUrl(mode));
   };
 
   return (
@@ -159,10 +168,18 @@ export function AuthLayout() {
                     type="button"
                     onClick={startGoogle}
                     disabled={redirecting}
+                    aria-busy={redirecting}
                     className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-border-strong bg-surface text-sm font-semibold text-foreground transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <GoogleMark />
-                    {mode === "login" ? "Continue with Google" : "Sign up with Google"}
+                    {redirecting ? (
+                      <span
+                        className="size-4 shrink-0 animate-spin rounded-full border-2 border-border-strong border-t-primary motion-reduce:animate-none"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <GoogleMark />
+                    )}
+                    {googleButtonLabel(mode, redirecting)}
                   </button>
 
                   <p className="mt-5 text-center text-sm font-medium text-muted-foreground">

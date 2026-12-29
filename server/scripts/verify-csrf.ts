@@ -8,6 +8,8 @@ if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = "verify-csrf-only-test-secret";
 }
 
+import { registerViaOtp } from "./registrationTestHelper";
+
 /**
  * F3 CSRF verification: `npm run verify:csrf`
  *
@@ -90,14 +92,14 @@ async function main(): Promise<void> {
     };
     const authed = (jar: Jar, extra?: Record<string, string>) => withProof(jar, extra);
 
-    // ── Bootstrap: register issues a CSRF cookie alongside the session ──
-    const reg = await req("POST", "/api/auth/register", { "content-type": "application/json" }, {
+    // ── Bootstrap: OTP registration verify issues CSRF cookie + session ──
+    const reg = await registerViaOtp(base, {
       name: "CSRF User",
       email: "csrf@example.com",
       password: "Study-hard-123@",
       confirmPassword: "Study-hard-123@",
     });
-    check("register 201 without CSRF proof (pre-session, exempt)", reg.status === 201, `status=${reg.status}`);
+    check("register verify 201 without CSRF proof (pre-session, exempt)", reg.status === 201, `status=${reg.status}`);
     const regJar = toJar(reg.setCookie);
     check("register sets CSRF cookie (64-hex, readable)", regJar.csrf.length === 64, `len=${regJar.csrf.length}`);
     const csrfAttrs = (reg.setCookie ?? "").match(/meronote_csrf=[^;]+((?:;[^,]+)*)/)?.[1] ?? "";
@@ -217,12 +219,13 @@ async function main(): Promise<void> {
     check("session invalidated after CSRF-guarded logout → 401", meAfterLogout.status === 401, `status=${meAfterLogout.status}`);
 
     // ── Test 9: admin mutations ──
-    await req("POST", "/api/auth/register", { "content-type": "application/json" }, {
+    const adminReg = await registerViaOtp(base, {
       name: "CSRF Admin",
       email: "csrf-admin@example.com",
       password: "Study-hard-123@",
       confirmPassword: "Study-hard-123@",
     });
+    check("admin fixture registered via OTP verify", adminReg.status === 201, `status=${adminReg.status}`);
     await User.findOneAndUpdate({ email: "csrf-admin@example.com" }, { $set: { role: "ADMIN" } }).exec();
     const adminLogin = await req("POST", "/api/auth/login", { "content-type": "application/json" }, {
       email: "csrf-admin@example.com",

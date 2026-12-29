@@ -12,6 +12,7 @@ const PASSWORD_STRENGTH_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0
 const WHITESPACE_PATTERN = /\s/;
 
 export const PASSWORD_TOO_SHORT_MESSAGE = "Password must be at least 8 characters.";
+export const PASSWORD_TOO_LONG_MESSAGE = "Password must be at most 128 characters.";
 export const PASSWORD_WHITESPACE_MESSAGE = "Password must not contain spaces.";
 export const PASSWORD_STRENGTH_MESSAGE =
   "Password must include an uppercase letter, a lowercase letter, a number, and a special character.";
@@ -23,8 +24,11 @@ export const PASSWORD_MISMATCH_MESSAGE = "Passwords do not match.";
  * persists server-side either).
  */
 export function validateRegistrationPassword(password: string, confirmPassword: string): string | null {
-  if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+  if (password.length < MIN_PASSWORD_LENGTH) {
     return PASSWORD_TOO_SHORT_MESSAGE;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return PASSWORD_TOO_LONG_MESSAGE;
   }
   if (WHITESPACE_PATTERN.test(password)) {
     return PASSWORD_WHITESPACE_MESSAGE;

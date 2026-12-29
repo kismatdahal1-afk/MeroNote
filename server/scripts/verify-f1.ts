@@ -4,6 +4,8 @@ if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = "verify-f1-test-secret";
 }
 
+import { registerViaOtp } from "./registrationTestHelper";
+
 /**
  * F1 server-side logout-invalidation verification: `npx tsx scripts/verify-f1.ts`
  *
@@ -33,7 +35,7 @@ async function main(): Promise<void> {
   const [{ connectDb, disconnectDb }] = await Promise.all([import("../src/db/connection")]);
   const [{ useTestDatabase }] = await Promise.all([import("./testDb")]);
   const [{ User }] = await Promise.all([import("../src/models/index")]);
-  const [{ sessionCookieName }] = await Promise.all([import("../src/auth/tokens")]);
+  const [{ sessionCookieName }] = await Promise.all([import("../src/auth/security/tokens")]);
   const [{ default: jwt }] = await Promise.all([import("jsonwebtoken")]);
 
   if (env.nodeEnv === "production") {
@@ -86,7 +88,7 @@ async function main(): Promise<void> {
 
   // Helper: register a fresh user
   async function registerUser(email: string): Promise<Jar> {
-    const r = await post("/api/auth/register", {
+    const r = await registerViaOtp(base, {
       name: "F1 User",
       email,
       password: "Study-hard-123@",

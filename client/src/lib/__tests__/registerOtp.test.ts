@@ -18,9 +18,11 @@ import {
   readOtpIssuedAt,
   readPendingEmail,
   remainingOtpSeconds,
+  resolveOtpEmail,
   saveOtpIssuedAt,
   savePendingEmail,
   shouldAutoSubmitOtp,
+  shouldRestartOtpFlow,
 } from "../otpFlow";
 
 /**
@@ -262,6 +264,16 @@ describe("otpFlow helpers", () => {
     expect(shouldAutoSubmitOtp("654321", false, "123456")).toBe(true);
   });
 
+  it("detects when an OTP error requires a fresh registration", () => {
+    expect(shouldRestartOtpFlow(400, "Verification code has expired. Please request a new one.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "No pending verification found for this email. Please start registration first.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "This verification code has already been used. Please request a new one.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "Incorrect verification code.")).toBe(false);
+    expect(shouldRestartOtpFlow(409, "An account with this email already exists.")).toBe(false);
+    expect(shouldRestartOtpFlow(429, "Too many incorrect attempts. Please request a new code.")).toBe(false);
+    expect(shouldRestartOtpFlow(500, "Internal server error.")).toBe(false);
+  });
+
   it("distributes pasted digits from the focused box", () => {
     // Empty value pasted anywhere fills all boxes in order.
     expect(distributePastedOtp("", 0, "482931").value).toBe("482931");
@@ -291,6 +303,34 @@ describe("otpFlow helpers", () => {
     expect(distributePastedOtp("12", 2, "34").focusIndex).toBe(4);
     expect(distributePastedOtp("", 0, "5").focusIndex).toBe(1);
     expect(distributePastedOtp("12", 4, "345").focusIndex).toBe(5);
+  });
+
+  it("resolves the OTP email from redirect query, navigation state, then stored email", () => {
+    expect(
+      resolveOtpEmail({
+        queryEmail: "  Google.User@Example.COM ",
+        stateEmail: "state@example.com",
+        storedEmail: "stored@example.com",
+      }),
+    ).toEqual({ email: "google.user@example.com", fromQuery: true });
+    expect(
+      resolveOtpEmail({
+        queryEmail: "   ",
+        stateEmail: " State@Example.com ",
+        storedEmail: "stored@example.com",
+      }),
+    ).toEqual({ email: "state@example.com", fromQuery: false });
+    expect(
+      resolveOtpEmail({
+        queryEmail: null,
+        stateEmail: null,
+        storedEmail: " Stored@Example.com ",
+      }),
+    ).toEqual({ email: "stored@example.com", fromQuery: false });
+    expect(resolveOtpEmail({ queryEmail: null, stateEmail: 42, storedEmail: "" })).toEqual({
+      email: "",
+      fromQuery: false,
+    });
   });
 
   it("overwrites the timestamp on resend without touching anything else", () => {

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { requireAuth, requireAdmin } from "../../auth/auth.middleware";
-import { requireCsrf } from "../../auth/csrf";
+import { requireAuth, requireAdmin } from "../../auth/middleware/authenticate";
+import { requireCsrf } from "../../auth/middleware/csrf";
 import { asyncHandler } from "../../lib/api";
 import { uploadSinglePdf } from "../../middleware/upload.middleware";
 import {

@@ -10,9 +10,14 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hashPassword } from "../password";
-import { consumePendingOtp, createPendingRegistration } from "../otp";
+import { hashPassword } from "../security/password";
+import { consumePendingOtp, createPendingRegistration } from "../registration/otp.service";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
+import {
+  deletePendingOnOtpMatch,
+  incrementPendingAttempts,
+  rotatePendingRecord,
+} from "../registration/registration.repository";
 
 let mongo: MongoMemoryServer;
 const savedPepper = process.env.OTP_PEPPER;
@@ -72,19 +77,17 @@ describe("PendingRegistration model", () => {
   });
 
   it("stamps attempts, expiry (~2min), cooldown (~60s), and send state", async () => {
-    const before = Date.now();
     const { created } = await createPending();
     const doc = await PendingRegistration.findById(created.pendingId).lean().exec();
     expect(doc?.attempts).toBe(0);
     expect(doc?.maxAttempts).toBe(5);
     expect(doc?.sendCount).toBe(1);
     expect(doc?.firstSentAt).toBeInstanceOf(Date);
-    const expiresMs = new Date(doc?.expiresAt as Date).getTime() - before;
-    const resendMs = new Date(doc?.resendAvailableAt as Date).getTime() - before;
-    expect(expiresMs).toBeGreaterThan(119_000);
-    expect(expiresMs).toBeLessThanOrEqual(121_000);
-    expect(resendMs).toBeGreaterThan(59_000);
-    expect(resendMs).toBeLessThanOrEqual(61_000);
+    const sentMs = new Date(doc?.firstSentAt as Date).getTime();
+    const expiresMs = new Date(doc?.expiresAt as Date).getTime() - sentMs;
+    const resendMs = new Date(doc?.resendAvailableAt as Date).getTime() - sentMs;
+    expect(expiresMs).toBe(120_000);
+    expect(resendMs).toBe(60_000);
   });
 
   it("defines a TTL index on expiresAt for cleanup", async () => {
@@ -146,6 +149,76 @@ describe("attempt limit and cooldown behavior", () => {
     // The abandoned document still exists, but verification fails explicitly.
     expect(await PendingRegistration.countDocuments({})).toBe(1);
     expect(await consumePendingOtp("otp@example.com", created.otp)).toMatchObject({ status: "expired" });
+  });
+});
+
+describe("otpHash-guarded concurrency primitives", () => {
+  it("prevents a stale OTP from incrementing, consuming, or overwriting a rotated record", async () => {
+    const { created } = await createPending();
+    const id = created.pendingId;
+    await PendingRegistration.updateOne(
+      { _id: id },
+      { $set: { resendAvailableAt: new Date(Date.now() - 1000) } },
+    ).exec();
+    const before = await PendingRegistration.findById(id)
+      .select("+otpHash +otpSalt")
+      .lean()
+      .exec();
+
+    const now = new Date();
+    const newOtpHash = "c".repeat(64);
+    const rotated = await rotatePendingRecord({
+      id,
+      now,
+      newOtpHash,
+      newOtpSalt: "new-salt",
+      expiresAt: new Date(now.getTime() + 120_000),
+      resendAvailableAt: new Date(now.getTime() + 60_000),
+      expectedOtpHash: before?.otpHash as string,
+      expectedResendAvailableAt: before?.resendAvailableAt as Date,
+      expectedSendCount: before?.sendCount as number,
+      expectedFirstSentAt: before?.firstSentAt as Date,
+      resetSendWindow: false,
+    });
+    expect(rotated).toBe(true);
+
+    // A stale verification that read the old hash cannot consume the new OTP
+    // or spend its attempt budget.
+    expect(
+      await incrementPendingAttempts(id, before?.otpHash as string, before?.maxAttempts as number, now),
+    ).toBeNull();
+    expect(
+      await deletePendingOnOtpMatch({
+        id,
+        expectedOtpHash: before?.otpHash as string,
+        maxAttempts: before?.maxAttempts as number,
+        now,
+      }),
+    ).toBe(false);
+
+    // Nor can a stale rotation overwrite the newer OTP or double-claim a slot.
+    expect(
+      await rotatePendingRecord({
+        id,
+        now,
+        newOtpHash: "d".repeat(64),
+        newOtpSalt: "stale-salt",
+        expiresAt: new Date(now.getTime() + 120_000),
+        resendAvailableAt: new Date(now.getTime() + 60_000),
+        expectedOtpHash: before?.otpHash as string,
+        expectedResendAvailableAt: before?.resendAvailableAt as Date,
+        expectedSendCount: before?.sendCount as number,
+        expectedFirstSentAt: before?.firstSentAt as Date,
+        resetSendWindow: false,
+      }),
+    ).toBe(false);
+
+    const after = await PendingRegistration.findById(id).select("+otpHash +otpSalt").lean().exec();
+    expect(after?.otpHash).toBe(newOtpHash);
+    expect(after?.otpSalt).toBe("new-salt");
+    expect(after?.attempts).toBe(0);
+    expect(after?.sendCount).toBe(2);
+    expect(await PendingRegistration.countDocuments({})).toBe(1);
   });
 });
 

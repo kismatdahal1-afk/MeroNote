@@ -1,6 +1,22 @@
-import crypto from "crypto";
-import { Types } from "mongoose";
-import { RefreshToken, User } from "../models";
+import type { Response } from "express";
+import { issueCsrfToken } from "../security/csrf";
+import { setRefreshCookie, setSessionCookie } from "../security/cookies";
+import {
+  generateRefreshToken,
+  hashRefreshToken,
+  newRefreshFamilyId,
+} from "../security/tokens";
+import {
+  claimActiveRefreshToken,
+  createRefreshTokenRecord,
+  findRefreshTokenByHash,
+  findRefreshTokenOwnerId,
+  markRefreshTokenReplaced,
+  revokeRefreshFamilyRecords,
+  revokeUserRefreshRecords,
+} from "../repositories/session.repository";
+import { findUserById } from "../repositories/user.repository";
+import type { UserRole } from "../types/auth.types";
 
 /**
  * Opaque refresh-token lifecycle (F4).
@@ -17,22 +33,6 @@ import { RefreshToken, User } from "../models";
  * active records, so refresh can never resurrect an invalidated session.
  */
 
-const REFRESH_TOKEN_BYTES = 32;
-const FAMILY_ID_BYTES = 16;
-
-export function generateRefreshToken(): string {
-  return crypto.randomBytes(REFRESH_TOKEN_BYTES).toString("hex");
-}
-
-export function newRefreshFamilyId(): string {
-  return crypto.randomBytes(FAMILY_ID_BYTES).toString("hex");
-}
-
-/** One-way lookup value. The raw token never leaves the holder's cookie. */
-export function hashRefreshToken(rawToken: string): string {
-  return crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
-}
-
 export interface IssuedRefreshToken {
   raw: string;
   expiresAt: Date;
@@ -46,8 +46,8 @@ export async function issueRefreshToken(input: {
 }): Promise<IssuedRefreshToken> {
   const raw = generateRefreshToken();
   const expiresAt = new Date(Date.now() + input.lifetimeDays * 24 * 60 * 60 * 1000);
-  await RefreshToken.create({
-    userId: new Types.ObjectId(input.userId),
+  await createRefreshTokenRecord({
+    userId: input.userId,
     familyId: input.familyId,
     tokenHash: hashRefreshToken(raw),
     sessionVersion: input.sessionVersion,
@@ -55,6 +55,45 @@ export async function issueRefreshToken(input: {
     expiresAt,
   });
   return { raw, expiresAt };
+}
+
+/** Mint + attach a fresh refresh family for a new authenticated transition. */
+async function attachRefreshFamily(
+  res: Response,
+  userId: string,
+  sessionVersion: number,
+  lifetimeDays: number,
+): Promise<void> {
+  const { raw, expiresAt } = await issueRefreshToken({
+    userId,
+    familyId: newRefreshFamilyId(),
+    sessionVersion,
+    lifetimeDays,
+  });
+  setRefreshCookie(res, raw, expiresAt);
+}
+
+/**
+ * Issue the full MeroNote session after identity is proven (shared by
+ * password login/registration and Google OAuth callback).
+ *
+ * Performs the existing session creation work in the existing order:
+ * short-lived access JWT cookie + fresh CSRF token + fresh refresh family.
+ * Throws on refresh-storage failure; callers map that to 500 without
+ * claiming success (the access session stays usable on retry).
+ */
+export async function issueSession(
+  res: Response,
+  userId: string,
+  role: UserRole,
+  sessionVersion: number,
+  lifetimeDays: number,
+): Promise<void> {
+  // F1: stamp the current session epoch into the access JWT.
+  setSessionCookie(res, userId, role, sessionVersion);
+  // Fresh CSRF token per session (rotates any pre-login value).
+  issueCsrfToken(res);
+  await attachRefreshFamily(res, userId, sessionVersion, lifetimeDays);
 }
 
 export type ConsumeRefreshResult =
@@ -81,21 +120,16 @@ export async function consumeRefreshToken(rawToken: string): Promise<ConsumeRefr
   const now = new Date();
   const presentedHash = hashRefreshToken(rawToken);
 
-  const claimed = await RefreshToken.findOneAndUpdate(
-    { tokenHash: presentedHash, usedAt: null, revokedAt: null, expiresAt: { $gt: now } },
-    { $set: { usedAt: now } },
-    { returnDocument: "after" },
-  ).exec();
-
+  const claimed = await claimActiveRefreshToken(presentedHash, now);
   if (!claimed) {
-    const existing = await RefreshToken.findOne({ tokenHash: presentedHash }).select("familyId").lean().exec();
+    const existing = await findRefreshTokenByHash(presentedHash);
     if (existing) {
       await revokeRefreshFamily(existing.familyId);
     }
     return { status: "rejected" };
   }
 
-  const user = await User.findById(claimed.userId).exec();
+  const user = await findUserById(claimed.userId);
   if (!user || (user.sessionVersion ?? 0) !== claimed.sessionVersion) {
     await revokeRefreshFamily(claimed.familyId);
     return { status: "rejected" };
@@ -104,15 +138,15 @@ export async function consumeRefreshToken(rawToken: string): Promise<ConsumeRefr
   const childRaw = generateRefreshToken();
   const childHash = hashRefreshToken(childRaw);
   const childExpiresAt = new Date(now.getTime() + claimed.lifetimeDays * 24 * 60 * 60 * 1000);
-  await RefreshToken.create({
-    userId: claimed.userId,
+  await createRefreshTokenRecord({
+    userId: String(claimed.userId),
     familyId: claimed.familyId,
     tokenHash: childHash,
     sessionVersion: claimed.sessionVersion,
     lifetimeDays: claimed.lifetimeDays,
     expiresAt: childExpiresAt,
   });
-  await RefreshToken.updateOne({ _id: claimed._id }, { $set: { replacedBy: childHash } }).exec();
+  await markRefreshTokenReplaced(claimed._id, childHash);
 
   return {
     status: "rotated",
@@ -126,22 +160,15 @@ export async function consumeRefreshToken(rawToken: string): Promise<ConsumeRefr
 
 /** Revoke every record of one family (reuse response, user deletion). */
 export async function revokeRefreshFamily(familyId: string): Promise<void> {
-  await RefreshToken.updateMany({ familyId, revokedAt: null }, { $set: { revokedAt: new Date() } }).exec();
+  await revokeRefreshFamilyRecords(familyId);
 }
 
 /** Revoke every refresh family of a user (logout kills all sessions). */
 export async function revokeUserRefreshFamilies(userId: string): Promise<void> {
-  await RefreshToken.updateMany(
-    { userId: new Types.ObjectId(userId), revokedAt: null },
-    { $set: { revokedAt: new Date() } },
-  ).exec();
+  await revokeUserRefreshRecords(userId);
 }
 
 /** Locate the owning user of a presented raw token (logout identity fallback). */
 export async function findRefreshTokenOwner(rawToken: string): Promise<string | null> {
-  const record = await RefreshToken.findOne({ tokenHash: hashRefreshToken(rawToken) })
-    .select("userId")
-    .lean()
-    .exec();
-  return record ? String(record.userId) : null;
+  return findRefreshTokenOwnerId(hashRefreshToken(rawToken));
 }

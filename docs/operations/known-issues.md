@@ -42,7 +42,8 @@ tracking.
 
 ## 5. Single-instance rate limiter
 
-- **What:** login/register/refresh limiters are in-memory (20/min each).
+- **What:** login, registration OTP initiate/resend/verify, Google OAuth,
+  and refresh limiters are in-memory (20/min each).
 - **Impact:** limits don't share across horizontally scaled instances.
 - **State:** accepted for current scale; revisit if multi-instance.
 
@@ -59,6 +60,6 @@ tracking.
 
 - **What:** only `PATCH /api/auth/me` uses `asyncHandler`; other auth
   routes rely on inner try/catch (Express 4 drops async rejections).
-- **Impact:** none observed (register/login mitigate internally), but
-  wrappers should be aligned if the routes are touched.
+- **Impact:** none observed (login and OTP registration routes mitigate
+  internally), but wrappers should be aligned if the routes are touched.
 - **State:** open, minor.

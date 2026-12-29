@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AuthError, fetchMe, initiateRegisterRequest, loginRequest, logoutRequest, registerRequest, resendOtpRequest, updateProfileRequest, verifyOtpRequest, type AuthUser } from "../lib/authApi";
+import { AuthError, fetchMe, initiateRegisterRequest, loginRequest, logoutRequest, resendOtpRequest, updateProfileRequest, verifyOtpRequest, type AuthUser } from "../lib/authApi";
 import { refreshSession } from "../lib/authRefresh";
 import { createAuthGate, isUnauthorizedStatus } from "../lib/authGate";
 
@@ -11,7 +11,7 @@ import { createAuthGate, isUnauthorizedStatus } from "../lib/authGate";
  * refresh, logout/login, and future sessions.
  */
 
-type AuthStatus = "loading" | "authed" | "guest";
+type AuthStatus = "loading" | "authed" | "guest" | "error";
 
 interface UserContextValue {
   /** Authenticated user from GET /api/auth/me (null when guest). */
@@ -27,12 +27,11 @@ interface UserContextValue {
   /** Persist display-name change to the users record + sync user state. */
   setName: (name: string) => Promise<AuthUser>;
   login: (email: string, password: string, remember: boolean) => Promise<AuthUser>;
-  register: (name: string, email: string, password: string, confirmPassword: string) => Promise<AuthUser>;
   /**
-   * Step 5 OTP registration. `initiateRegister` sends the first code and
-   * changes no auth state (no User is created server-side yet); `verifyOtp`
-   * consumes the code and adopts the new session exactly like `register`;
-   * `resendOtp` rotates the code and changes no auth state.
+   * OTP registration. `initiateRegister` sends the first code and changes
+   * no auth state (no User is created server-side yet); `verifyOtp` consumes
+   * the code and adopts the new session; `resendOtp` rotates the code and
+   * changes no auth state.
    */
   initiateRegister: (name: string, email: string, password: string, confirmPassword: string) => Promise<void>;
   verifyOtp: (email: string, otp: string) => Promise<AuthUser>;
@@ -66,8 +65,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   // F2 generation guard: stale async completions (login resolving after
   // logout, /me resolving after a user switch) must never overwrite newer
-  // state. Every transition opens a generation; completions write only
-  // while theirs is still current.
+  // state. Every auth-state transition opens a generation; completions write
+  // only while theirs is still current.
   const gateRef = useRef(createAuthGate());
   // Live status mirror for completion-time decisions (avoids stale closures
   // in long-lived callbacks; same render-mirror idiom as LibraryProvider).
@@ -83,6 +82,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const seq = gateRef.current.begin();
+    if (statusRef.current !== "authed") setStatus("loading");
     try {
       const me = await fetchMe();
       if (!gateRef.current.isCurrent(seq)) return;
@@ -91,8 +91,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (!gateRef.current.isCurrent(seq)) return;
       // Expired access JWT: one transparent shared refresh, then adopt.
-      // Anything else (or a failed refresh) keeps the previous contract:
-      // the session cannot be proven, so it resolves to guest.
+      // Only a definitive 401 means the session is truly dead (guest).
+      // Network/5xx/CSRF failures keep the failure state distinct so a
+      // transient error is never rendered as an unauthenticated user.
       if (err instanceof AuthError && isUnauthorizedStatus(err.status)) {
         try {
           const me = await refreshSession();
@@ -100,13 +101,21 @@ export function UserProvider({ children }: { children: ReactNode }) {
           setUser(me);
           setStatus("authed");
           return;
-        } catch {
-          // Fall through to guest below.
+        } catch (refreshErr) {
+          if (!gateRef.current.isCurrent(seq)) return;
+          if (refreshErr instanceof AuthError && isUnauthorizedStatus(refreshErr.status)) {
+            setUser(null);
+            setStatus("guest");
+            return;
+          }
+          setUser(null);
+          setStatus("error");
+          return;
         }
       }
       if (!gateRef.current.isCurrent(seq)) return;
       setUser(null);
-      setStatus("guest");
+      setStatus("error");
     }
   }, []);
 
@@ -157,22 +166,12 @@ export function UserProvider({ children }: { children: ReactNode }) {
     return authed;
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string, confirmPassword: string) => {
-    const seq = gateRef.current.begin();
-    const authed = await registerRequest(name, email, password, confirmPassword);
-    if (!gateRef.current.isCurrent(seq)) return authed;
-    setUser(authed);
-    setStatus("authed");
-    return authed;
-  }, []);
-
   const initiateRegister = useCallback(
     async (name: string, email: string, password: string, confirmPassword: string) => {
-      const seq = gateRef.current.begin();
-      await initiateRegisterRequest(name, email, password, confirmPassword);
       // No auth state changes: the server created no User and no session.
-      // Stale completions must still not disturb a newer transition.
-      if (!gateRef.current.isCurrent(seq)) return;
+      // This is not an auth transition, so it must not invalidate a
+      // concurrent login/refresh generation.
+      await initiateRegisterRequest(name, email, password, confirmPassword);
     },
     [],
   );
@@ -187,9 +186,8 @@ export function UserProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const resendOtp = useCallback(async (email: string) => {
-    const seq = gateRef.current.begin();
+    // Rotates the pending OTP only; no auth state changes.
     await resendOtpRequest(email);
-    if (!gateRef.current.isCurrent(seq)) return;
   }, []);
 
   const logout = useCallback(async () => {
@@ -212,7 +210,6 @@ export function UserProvider({ children }: { children: ReactNode }) {
       role: user?.role ?? "USER",
       setName,
       login,
-      register,
       initiateRegister,
       verifyOtp,
       resendOtp,
@@ -220,7 +217,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
       refresh,
       invalidateSession,
     }),
-    [user, status, setName, login, register, initiateRegister, verifyOtp, resendOtp, logout, refresh, invalidateSession],
+    [user, status, setName, login, initiateRegister, verifyOtp, resendOtp, logout, refresh, invalidateSession],
   );
 
   return <UserContext.Provider value={value}>{children}</UserContext.Provider>;

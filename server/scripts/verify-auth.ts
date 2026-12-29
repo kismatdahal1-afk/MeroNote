@@ -8,6 +8,8 @@ if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = "verify-auth-only-test-secret";
 }
 
+import { registerViaOtp } from "./registrationTestHelper";
+
 /**
  * Phase 3 auth verification: `npm run verify-auth`
  *
@@ -100,30 +102,39 @@ async function main(): Promise<void> {
     };
   };
 
-  // 1. Register succeeds.
-  const reg = await post("/api/auth/register", {
+  // 1. OTP-verified registration succeeds.
+  const reg = await registerViaOtp(base, {
     name: "Test Student",
     email: "student@example.com",
     password: "Study-hard-123@",
     confirmPassword: "Study-hard-123@",
   });
-  check("register 201 + safe user", reg.status === 201 && reg.json.data?.role === "USER", `status=${reg.status}`);
+  check("OTP register verify 201 + safe user", reg.status === 201 && reg.json.data?.role === "USER", `status=${reg.status}`);
   const studentCookie = sessionCookie(reg.setCookie);
-  check("register sets HttpOnly session cookie", Boolean(studentCookie) && (reg.setCookie ?? "").includes("HttpOnly"));
+  check("register verify sets HttpOnly session cookie", Boolean(studentCookie) && (reg.setCookie ?? "").includes("HttpOnly"));
 
-  // 2. Duplicate email rejected.
-  const dup = await post("/api/auth/register", {
+  // 2. Duplicate email rejected by the only manual registration path.
+  const dup = await post("/api/auth/register/initiate", {
     name: "Test Student",
     email: "student@example.com",
     password: "Study-hard-123@",
     confirmPassword: "Study-hard-123@",
   });
-  check("duplicate email 409", dup.status === 409);
+  check("duplicate email initiate 409", dup.status === 409);
 
-  // 3. Invalid input rejected.
-  const badEmail = await post("/api/auth/register", { name: "Test Student", email: "not-an-email", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
-  const weak = await post("/api/auth/register", { name: "Test Student", email: "weak@example.com", password: "short", confirmPassword: "short" });
-  const mismatch = await post("/api/auth/register", { name: "Test Student", email: "mm@example.com", password: "Study-hard-123@", confirmPassword: "different-123" });
+  // 2b. Legacy immediate registration bypass is removed.
+  const legacy = await post("/api/auth/register", {
+    name: "Legacy Bypass",
+    email: "legacy@example.com",
+    password: "Study-hard-123@",
+    confirmPassword: "Study-hard-123@",
+  });
+  check("legacy POST /api/auth/register removed → 404", legacy.status === 404);
+
+  // 3. Invalid input rejected without sending or creating state.
+  const badEmail = await post("/api/auth/register/initiate", { name: "Test Student", email: "not-an-email", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const weak = await post("/api/auth/register/initiate", { name: "Test Student", email: "weak@example.com", password: "short", confirmPassword: "short" });
+  const mismatch = await post("/api/auth/register/initiate", { name: "Test Student", email: "mm@example.com", password: "Study-hard-123@", confirmPassword: "different-123" });
   check("invalid email/weak password/mismatch → 400", badEmail.status === 400 && weak.status === 400 && mismatch.status === 400);
 
   // 4. Signup name: stored verbatim in MongoDB and returned in SafeUser.
@@ -132,17 +143,17 @@ async function main(): Promise<void> {
   check("register response contains the name", reg.json.data?.name === "Test Student");
 
   // 5. Signup name validation matrix.
-  const emptyName = await post("/api/auth/register", { name: "", email: "empty@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
-  const blankName = await post("/api/auth/register", { name: "   ", email: "blank@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
-  const missingName = await post("/api/auth/register", { email: "missing@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
-  const numericName = await post("/api/auth/register", { name: 42, email: "numeric@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
-  const longName = await post("/api/auth/register", { name: "n".repeat(81), email: "long@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const emptyName = await post("/api/auth/register/initiate", { name: "", email: "empty@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const blankName = await post("/api/auth/register/initiate", { name: "   ", email: "blank@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const missingName = await post("/api/auth/register/initiate", { email: "missing@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const numericName = await post("/api/auth/register/initiate", { name: 42, email: "numeric@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const longName = await post("/api/auth/register/initiate", { name: "n".repeat(81), email: "long@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
   check(
     "empty/whitespace/missing/non-string/overlong name → 400",
     [emptyName, blankName, missingName, numericName, longName].every((r) => r.status === 400),
     `statuses=${[emptyName, blankName, missingName, numericName, longName].map((r) => r.status).join(",")}`,
   );
-  const padded = await post("/api/auth/register", { name: "  Padded Name  ", email: "padded@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
+  const padded = await registerViaOtp(base, { name: "  Padded Name  ", email: "padded@example.com", password: "Study-hard-123@", confirmPassword: "Study-hard-123@" });
   const paddedStored = await User.findOne({ email: "padded@example.com" }).lean().exec();
   check(
     "name is trimmed before storage",

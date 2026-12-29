@@ -26,7 +26,7 @@ content/personal/search/admin surfaces.
 ```text
 client (cookies: session + refresh + CSRF)
   → routes/*.route.ts (mount middleware)
-    → auth.middleware (requireAuth → requireAdmin / requireCsrf)
+    → auth/middleware (requireAuth → requireAdmin / requireCsrf)
       → controllers/*.controller.ts (request/response only)
         → repositories/*.ts + services/admin/* (business logic)
           → Mongoose models / B2 service
@@ -46,9 +46,14 @@ Route mounts (`routes/index.ts`): `/auth`, `/me`, `/admin`, `/search`,
   `topics`, `resources`, `books`, `notices`, `search`, `resourceFile`),
   personal (`favorites`, `bookmarks`, `progress`, `downloads`,
   `semesterPlan`, `preferences`), `admin/*`.
-- `server/src/auth/` — `tokens.ts`, `refresh.ts`, `csrf.ts`,
-  `auth.middleware.ts`, `auth.controller.ts`, `rateLimit.ts`,
-  `password.ts` (bcrypt cost 12), `promote.ts` (dev-only admin promotion).
+- `server/src/auth/` — modular auth: `controllers/` (HTTP), `services/`
+  (auth + session business rules), `repositories/` (user + refresh DB
+  access), `middleware/` (`requireAuth`, `requireAdmin`, CSRF, rate limits),
+  `security/` (bcrypt, JWT/opaque tokens, cookies, CSRF tokens),
+  `validators/`, `types/`, `errors/`, `utils/`, `registration/` (OTP
+  registration with primitives, pending lifecycle, atomic repository,
+  service, controller, and types), `google/` (OAuth), and `promote.ts`
+  (dev-only admin promotion). See `authentication.md`.
 - `server/src/middleware/` — error handler, `upload.middleware.ts`
   (memory storage, 1 file, `MAX_PDF_BYTES` cap).
 - `server/src/repositories/` — `content.ts` (`liveFilter` /
@@ -88,9 +93,13 @@ put-then-persist; delete clears metadata + forces `draft`). Details in
 
 - Roles re-read from DB per request; frontend role checks are UX only.
 - CSRF: `GET/HEAD/OPTIONS` pass; anonymous credential-less requests pass;
-  login/register exempt (no victim session); everything else with session
-  or refresh cookie requires `x-csrf-token` + exact Origin match.
-- Rate limits 20/min each for login/register/refresh (isolated buckets).
+  login and the public registration OTP endpoints are exempt (no victim
+  session yet); everything else with session or refresh cookie requires
+  `x-csrf-token` + exact Origin match.
+- Rate limits 20/min in isolated buckets for login, registration
+  initiate/resend/verify, Google OAuth, and refresh. Registration also
+  enforces per-email OTP cooldown (60s) and send budget (5/10min) atomically
+  in MongoDB.
 - Uploads: memory storage, extension+MIME pre-filter, full byte validation
   in `storage/fileRules.ts`; unknown body fields ignored (no Mongo
   operators can reach queries).

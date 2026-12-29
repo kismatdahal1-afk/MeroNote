@@ -3,9 +3,9 @@
  * Cookies carry the session (HttpOnly) — every request uses
  * credentials:"include" and no token is ever stored client-side.
  *
- * CSRF (F3): login/register are pre-session bootstrap calls and stay
- * exempt; the authenticated calls (logout, profile edit) attach the
- * double-submit proof via `csrf: true`.
+ * CSRF (F3): login and OTP registration calls are pre-session bootstrap
+ * calls and stay exempt; authenticated calls (logout, profile edit) attach
+ * the double-submit proof via `csrf: true`.
  */
 
 import { csrfHeaders } from "./csrf";
@@ -78,18 +78,12 @@ export function loginRequest(email: string, password: string, remember: boolean)
   });
 }
 
-export function registerRequest(name: string, email: string, password: string, confirmPassword: string): Promise<AuthUser> {
-  return request<AuthUser>("/api/auth/register", {
-    method: "POST",
-    body: JSON.stringify({ name, email, password, confirmPassword }),
-  });
-}
-
 /**
- * Step 5 OTP registration (manual signup only; Google OAuth is untouched).
- * Initiate/resend return `{status,message}` (no session); verify returns the
- * `AuthUser` and sets the normal session cookies, like legacy register.
- * All three stay CSRF-exempt pre-session, like login/register.
+ * OTP registration: manual initiation creates a password pending record;
+ * Google signup creates a Google pending record server-side, then both share
+ * verify/resend here. Initiate/resend return `{status,message}` (no session);
+ * verify returns the `AuthUser` and sets the normal session cookies, like
+ * login. All three stay CSRF-exempt pre-session.
  */
 export function initiateRegisterRequest(
   name: string,

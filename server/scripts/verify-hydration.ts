@@ -21,6 +21,7 @@ if (!process.env.JWT_SECRET) {
 
 import type { Server } from "http";
 import type { AddressInfo } from "net";
+import { registerViaOtp } from "./registrationTestHelper";
 
 let passes = 0;
 let failures = 0;
@@ -58,20 +59,27 @@ async function main(): Promise<void> {
     cookie: string | null,
     body?: unknown,
   ): Promise<{ status: number; json: any; setCookie: string | null }> => {
+    const csrf = cookie?.match(/(?:^|;\s*)meronote_csrf=([^;]+)/)?.[1] ?? "";
     const res = await fetch(`${base}${path}`, {
       method,
       headers: {
         ...(cookie ? { cookie } : {}),
+        ...(csrf && method !== "GET" ? { "x-csrf-token": csrf } : {}),
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     return { status: res.status, json: await res.json().catch(() => null), setCookie: res.headers.get("set-cookie") };
   };
-  const cookieOf = (setCookie: string | null): string => (setCookie ? setCookie.split(";")[0] : "");
+  const cookieOf = (setCookie: string | null): string => {
+    if (!setCookie) return "";
+    const session = setCookie.match(/meronote_session=([^;]+)/)?.[1] ?? "";
+    const csrf = setCookie.match(/meronote_csrf=([^;]+)/)?.[1] ?? "";
+    return `meronote_session=${session}; meronote_csrf=${csrf}`;
+  };
 
   const mkUser = async (email: string): Promise<string> => {
-    const res = await authed("POST", "/api/auth/register", null, {
+    const res = await registerViaOtp(base, {
       name: "Hydration User",
       email,
       password: "Hydration-password-123@",

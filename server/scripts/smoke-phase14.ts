@@ -21,6 +21,7 @@ import { connectDb, disconnectDb } from "../src/db/connection";
 import { useTestDatabase } from "./testDb";
 import { Resource, Semester, Subject, User } from "../src/models/index";
 import { errorHandler } from "../src/middleware/error.middleware";
+import { registerViaOtp } from "./registrationTestHelper";
 
 let passes = 0;
 let failures = 0;
@@ -45,15 +46,33 @@ async function main(): Promise<void> {
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
+  interface Jar {
+    cookie: string;
+    csrf: string;
+  }
+  const cookieValue = (setCookie: string | null, name: string): string => {
+    const m = (setCookie ?? "").match(new RegExp(`${name}=([^;]+)`));
+    return m ? m[1] : "";
+  };
+  const toJar = (setCookie: string | null): Jar => {
+    const session = cookieValue(setCookie, "meronote_session");
+    const csrf = cookieValue(setCookie, "meronote_csrf");
+    return { cookie: `meronote_session=${session}; meronote_csrf=${csrf}`, csrf };
+  };
   const call = async (
     method: string,
     path: string,
-    cookie: string | null,
+    cred: Jar | null,
     body?: unknown,
     extraHeaders?: Record<string, string>,
   ): Promise<{ status: number; json: any; headers: Headers }> => {
     const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
-    if (cookie) headers.cookie = cookie;
+    if (cred) {
+      headers.cookie = cred.cookie;
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+        headers["x-csrf-token"] = cred.csrf;
+      }
+    }
     const init: RequestInit = { method, headers };
     if (body !== undefined) {
       headers["content-type"] = "application/json";
@@ -62,7 +81,6 @@ async function main(): Promise<void> {
     const res = await fetch(`${base}${path}`, init);
     return { status: res.status, json: await res.json().catch(() => null), headers: res.headers };
   };
-  const cookieOf = (setCookie: string | null): string => (setCookie ? setCookie.split(";")[0] : "");
 
   try {
     // 1. Security headers on a plain API response.
@@ -121,25 +139,31 @@ async function main(): Promise<void> {
         (devRes.body as any)?.message === "real cause here",
     );
 
-    // 4. Fixtures: USER + ADMIN sessions (4 auth POSTs total — far below the bucket).
+    // 4. Fixtures: USER + ADMIN sessions via OTP-gated account creation.
     const pw = { password: "Phase14-test-123@", confirmPassword: "Phase14-test-123@" };
-    const regA = await call("POST", "/api/auth/register", null, { name: "P14 A", email: "p14a@example.com", ...pw });
-    const regB = await call("POST", "/api/auth/register", null, { name: "P14 B", email: "p14b@example.com", ...pw });
-    const dup = await call("POST", "/api/auth/register", null, { name: "P14 Dup", email: "p14a@example.com", ...pw });
+    const regA = await registerViaOtp(base, { name: "P14 A", email: "p14a@example.com", ...pw });
+    const regB = await registerViaOtp(base, { name: "P14 B", email: "p14b@example.com", ...pw });
+    const dup = await call("POST", "/api/auth/register/initiate", null, { name: "P14 Dup", email: "p14a@example.com", ...pw });
     await User.findOneAndUpdate({ email: "p14a@example.com" }, { $set: { role: "ADMIN" } }).exec();
-    const login = async (email: string): Promise<string> => {
+    const login = async (email: string): Promise<Jar> => {
       const res = await fetch(`${base}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ email, password: pw.password }),
       });
-      return cookieOf(res.headers.get("set-cookie"));
+      return toJar(res.headers.get("set-cookie"));
     };
     const admin = await login("p14a@example.com");
     const user = await login("p14b@example.com");
     check(
       "fixtures registered, duplicate → 409",
-      regA.status === 201 && regB.status === 201 && dup.status === 409 && !!admin && !!user,
+      regA.status === 201 &&
+        regB.status === 201 &&
+        dup.status === 409 &&
+        !!admin.cookie &&
+        !!admin.csrf &&
+        !!user.cookie &&
+        !!user.csrf,
     );
 
     // 5. RBAC matrix on admin + personal routes.
@@ -160,7 +184,9 @@ async function main(): Promise<void> {
     );
 
     // 6. Invalid session + invalid ids + malformed bodies.
-    const badSession = await call("GET", "/api/auth/me", "meronote_session=garbage.token.here");
+    const badSession = await call("GET", "/api/auth/me", null, undefined, {
+      cookie: "meronote_session=garbage.token.here",
+    });
     const badId = await call("GET", "/api/resources/not-an-id", null);
     const missingId = await call("GET", "/api/resources/000000000000000000000000", null);
     const badBookmark = await call("POST", "/api/me/bookmarks", user, { nope: true });
