@@ -5,7 +5,7 @@
  * owns authorization, state, code exchange, identity verification, and the
  * session. No Google SDK, no client secret, no token handling here.
  * Error codes below mirror the backend allowlist in
- * `server/src/auth/auth.controller.ts` (GOOGLE_FAILURE_CODES).
+ * `server/src/auth/google/google.controller.ts` (GOOGLE_FAILURE_CODES).
  */
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:5000";

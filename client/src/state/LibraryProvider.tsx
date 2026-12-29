@@ -327,7 +327,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
    * history ∩ blobs; the legacy v1 registry is never attributed to an
    * account (unsafe) and stays guest-local. */
   useEffect(() => {
-    if (status === "loading") return;
+    if (status === "loading" || status === "error") return;
     let cancelled = false;
     if (status !== "authed" || !userId) {
       setFavorites(readStored(libraryMirrorKey("favorites", null), [], asStringArray));

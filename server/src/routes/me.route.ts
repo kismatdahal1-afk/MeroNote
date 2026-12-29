@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { requireAuth } from "../auth/auth.middleware";
-import { requireCsrf } from "../auth/csrf";
+import { requireAuth } from "../auth/middleware/authenticate";
+import { requireCsrf } from "../auth/middleware/csrf";
 import { asyncHandler } from "../lib/api";
 import { deleteFavorite, listFavorites, putFavorite } from "../controllers/favorites.controller";
 import { createBookmark, deleteBookmark, listBookmarks, updateBookmark } from "../controllers/bookmarks.controller";

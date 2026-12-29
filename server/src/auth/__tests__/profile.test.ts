@@ -13,11 +13,12 @@ import type { Request, Response } from "express";
 import { env } from "../../config/env";
 import { User } from "../../models/user.model";
 import { RefreshToken } from "../../models/refreshToken.model";
-import { googleCallback, me } from "../auth.controller";
-import { OAUTH_STATE_COOKIE, exchangeGoogleCode, verifyGoogleIdentity } from "../google";
+import { me } from "../controllers/session.controller";
+import { googleCallback } from "../google/google.controller";
+import { OAUTH_STATE_COOKIE, exchangeGoogleCode, verifyGoogleIdentity } from "../google/google.oauth";
 
-vi.mock("../google", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../google")>();
+vi.mock("../google/google.oauth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../google/google.oauth")>();
   return { ...actual, exchangeGoogleCode: vi.fn(), verifyGoogleIdentity: vi.fn() };
 });
 

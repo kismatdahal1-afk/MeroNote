@@ -13,8 +13,9 @@ import type { Request, Response } from "express";
 import { env } from "../../config/env";
 import { User } from "../../models/user.model";
 import { RefreshToken } from "../../models/refreshToken.model";
-import { issueSession, logout } from "../auth.controller";
-import { requireAuth } from "../auth.middleware";
+import { logout } from "../controllers/auth.controller";
+import { requireAuth } from "../middleware/authenticate";
+import { issueSession } from "../services/session.service";
 
 interface FakeRes {
   statusCode: number;

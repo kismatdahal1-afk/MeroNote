@@ -26,7 +26,7 @@ content/personal/search/admin surfaces.
 ```text
 client (cookies: session + refresh + CSRF)
   → routes/*.route.ts (mount middleware)
-    → auth.middleware (requireAuth → requireAdmin / requireCsrf)
+    → auth/middleware (requireAuth → requireAdmin / requireCsrf)
       → controllers/*.controller.ts (request/response only)
         → repositories/*.ts + services/admin/* (business logic)
           → Mongoose models / B2 service
@@ -46,9 +46,13 @@ Route mounts (`routes/index.ts`): `/auth`, `/me`, `/admin`, `/search`,
   `topics`, `resources`, `books`, `notices`, `search`, `resourceFile`),
   personal (`favorites`, `bookmarks`, `progress`, `downloads`,
   `semesterPlan`, `preferences`), `admin/*`.
-- `server/src/auth/` — `tokens.ts`, `refresh.ts`, `csrf.ts`,
-  `auth.middleware.ts`, `auth.controller.ts`, `rateLimit.ts`,
-  `password.ts` (bcrypt cost 12), `promote.ts` (dev-only admin promotion).
+- `server/src/auth/` — modular auth: `controllers/` (HTTP), `services/`
+  (auth + session business rules), `repositories/` (user + refresh DB
+  access), `middleware/` (`requireAuth`, `requireAdmin`, CSRF, rate limits),
+  `security/` (bcrypt, JWT/opaque tokens, cookies, CSRF tokens),
+  `validators/`, `types/`, `errors/`, `utils/`, `registration/` (OTP
+  registration), `google/` (OAuth), and `promote.ts` (dev-only admin
+  promotion). See `authentication.md`.
 - `server/src/middleware/` — error handler, `upload.middleware.ts`
   (memory storage, 1 file, `MAX_PDF_BYTES` cap).
 - `server/src/repositories/` — `content.ts` (`liveFilter` /

@@ -33,7 +33,7 @@ async function main(): Promise<void> {
   const [{ connectDb, disconnectDb }] = await Promise.all([import("../src/db/connection")]);
   const [{ useTestDatabase }] = await Promise.all([import("./testDb")]);
   const [{ User }] = await Promise.all([import("../src/models/index")]);
-  const [{ sessionCookieName }] = await Promise.all([import("../src/auth/tokens")]);
+  const [{ sessionCookieName }] = await Promise.all([import("../src/auth/security/tokens")]);
   const [{ default: jwt }] = await Promise.all([import("jsonwebtoken")]);
 
   if (env.nodeEnv === "production") {

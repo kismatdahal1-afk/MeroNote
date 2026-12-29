@@ -14,10 +14,11 @@ import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
+import { RefreshToken } from "../../models/refreshToken.model";
 import { User } from "../../models/user.model";
 import { env } from "../../config/env";
-import * as refreshModule from "../refresh";
-import { initiateRegistration, login, resendRegistrationOtp, verifyRegistration } from "../auth.controller";
+import { login } from "../controllers/auth.controller";
+import { initiateRegistration, resendRegistrationOtp, verifyRegistration } from "../registration/registration.controller";
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 
 vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));
@@ -352,7 +353,7 @@ describe("POST /register/verify User races", () => {
 
   it("returns 500 without claiming success when session issuance fails", async () => {
     const otp = await initiate();
-    const spy = vi.spyOn(refreshModule, "issueRefreshToken").mockRejectedValueOnce(new Error("storage down"));
+    const spy = vi.spyOn(RefreshToken, "create").mockRejectedValueOnce(new Error("storage down"));
     const res = fakeRes();
     try {
       await verifyRegistration(bodyReq({ email: VALID.email, otp }), res as unknown as Response);

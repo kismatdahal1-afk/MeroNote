@@ -201,7 +201,7 @@ export function SemesterStatusProvider({ children }: { children: ReactNode }) {
 
   /* Hydration + one-time migration for authenticated users. */
   useEffect(() => {
-    if (authStatus === "loading") return;
+    if (authStatus === "loading" || authStatus === "error") return;
     if (authStatus !== "authed" || !userId) {
       // Guest: device-only legacy state; never leave another user's plan active.
       setSemesterStatuses(readLegacyStatuses());

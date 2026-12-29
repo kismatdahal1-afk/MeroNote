@@ -14,7 +14,7 @@ import type { Request, Response } from "express";
 import { User } from "../../models/user.model";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { env } from "../../config/env";
-import { initiateRegistration, register } from "../auth.controller";
+import { initiateRegistration, register } from "../registration/registration.controller";
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 
 vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));

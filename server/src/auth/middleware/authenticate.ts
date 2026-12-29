@@ -1,21 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
-import { User } from "../models";
-import { sessionCookieName, verifySessionToken, type SessionClaims } from "./tokens";
-
-/** Authenticated identity attached by requireAuth. Minimal by design. */
-export interface AuthIdentity {
-  id: string;
-  role: "USER" | "ADMIN";
-}
-
-declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
-  namespace Express {
-    interface Request {
-      user?: AuthIdentity;
-    }
-  }
-}
+import { findUserById } from "../repositories/user.repository";
+import { sessionCookieName, verifySessionToken } from "../security/tokens";
+import type { SessionClaims } from "../types/auth.types";
 
 /**
  * requireAuth: valid session cookie → req.user, else 401.
@@ -37,7 +23,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       res.status(401).json({ status: "error", message: "Authentication required." });
       return;
     }
-    const user = await User.findById(claims.sub).exec();
+    const user = await findUserById(claims.sub);
     if (!user) {
       res.status(401).json({ status: "error", message: "Authentication required." });
       return;

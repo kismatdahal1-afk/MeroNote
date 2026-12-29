@@ -14,7 +14,7 @@ import type { Request, Response } from "express";
 import { env } from "../../config/env";
 import { User } from "../../models/user.model";
 import { RefreshToken } from "../../models/refreshToken.model";
-import { googleAuth, googleCallback } from "../auth.controller";
+import { googleAuth, googleCallback } from "../google/google.controller";
 import {
   GOOGLE_SCOPES,
   OAUTH_STATE_COOKIE,
@@ -25,10 +25,10 @@ import {
   issueOAuthState,
   readOAuthState,
   verifyGoogleIdentity,
-} from "../google";
+} from "../google/google.oauth";
 
-vi.mock("../google", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../google")>();
+vi.mock("../google/google.oauth", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../google/google.oauth")>();
   return { ...actual, exchangeGoogleCode: vi.fn(), verifyGoogleIdentity: vi.fn() };
 });
 

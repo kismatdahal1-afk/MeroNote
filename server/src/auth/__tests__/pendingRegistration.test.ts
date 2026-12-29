@@ -10,8 +10,8 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { hashPassword } from "../password";
-import { consumePendingOtp, createPendingRegistration } from "../otp";
+import { hashPassword } from "../security/password";
+import { consumePendingOtp, createPendingRegistration } from "../registration/otp";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
 
 let mongo: MongoMemoryServer;
@@ -72,19 +72,17 @@ describe("PendingRegistration model", () => {
   });
 
   it("stamps attempts, expiry (~2min), cooldown (~60s), and send state", async () => {
-    const before = Date.now();
     const { created } = await createPending();
     const doc = await PendingRegistration.findById(created.pendingId).lean().exec();
     expect(doc?.attempts).toBe(0);
     expect(doc?.maxAttempts).toBe(5);
     expect(doc?.sendCount).toBe(1);
     expect(doc?.firstSentAt).toBeInstanceOf(Date);
-    const expiresMs = new Date(doc?.expiresAt as Date).getTime() - before;
-    const resendMs = new Date(doc?.resendAvailableAt as Date).getTime() - before;
-    expect(expiresMs).toBeGreaterThan(119_000);
-    expect(expiresMs).toBeLessThanOrEqual(121_000);
-    expect(resendMs).toBeGreaterThan(59_000);
-    expect(resendMs).toBeLessThanOrEqual(61_000);
+    const sentMs = new Date(doc?.firstSentAt as Date).getTime();
+    const expiresMs = new Date(doc?.expiresAt as Date).getTime() - sentMs;
+    const resendMs = new Date(doc?.resendAvailableAt as Date).getTime() - sentMs;
+    expect(expiresMs).toBe(120_000);
+    expect(resendMs).toBe(60_000);
   });
 
   it("defines a TTL index on expiresAt for cleanup", async () => {

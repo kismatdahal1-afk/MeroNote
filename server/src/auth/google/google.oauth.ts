@@ -1,13 +1,13 @@
 import crypto from "crypto";
 import type { Request, Response } from "express";
 import { OAuth2Client } from "google-auth-library";
-import { env } from "../config/env";
+import { env } from "../../config/env";
 
 /**
  * Google OAuth provider logic (Step 4: backend authorization-code flow).
  *
  * Google only proves identity. The MeroNote session is issued separately
- * via `issueSession` in auth.controller.ts — Google never becomes the
+ * via `issueSession` in the session service — Google never becomes the
  * session mechanism, and no Google token is ever stored, logged, or
  * returned to the client.
  */
@@ -86,9 +86,9 @@ export async function exchangeGoogleCode(code: string): Promise<string> {
 }
 
 /**
- * Cryptographically verify the Google ID token (signature via Google certs,
- * audience, expiry, issuer — handled by the library) and extract identity.
- * Never trust browser-supplied identity fields; everything comes from here.
+ * Verify the Google ID token (signature via Google certs, audience, expiry,
+ * issuer — handled by the library) and extract identity. Never trust
+ * browser-supplied identity fields; everything comes from here.
  */
 export async function verifyGoogleIdentity(idToken: string): Promise<GoogleIdentity> {
   const ticket = await newOAuthClient().verifyIdToken({ idToken, audience: env.googleClientId });

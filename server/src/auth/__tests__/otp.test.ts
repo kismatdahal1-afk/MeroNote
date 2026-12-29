@@ -24,7 +24,7 @@ import {
   isValidOtpFormat,
   newOtpSalt,
   verifyOtp,
-} from "../otp";
+} from "../registration/otp";
 
 describe("OTP generation", () => {
   it("produces exactly 6 numeric digits in range 100000-999999", () => {

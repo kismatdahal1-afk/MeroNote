@@ -1,21 +1,24 @@
 import { Router } from "express";
+import { getCsrfToken, login, logout, refresh } from "../auth/controllers/auth.controller";
+import { me, updateProfile } from "../auth/controllers/session.controller";
+import { googleAuth, googleCallback } from "../auth/google/google.controller";
+import { requireAdmin, requireAuth } from "../auth/middleware/authenticate";
+import { requireCsrf } from "../auth/middleware/csrf";
 import {
-  getCsrfToken,
-  googleAuth,
-  googleCallback,
+  googleLimiter,
+  loginLimiter,
+  refreshLimiter,
+  registerInitiateLimiter,
+  registerLimiter,
+  registerResendLimiter,
+  registerVerifyLimiter,
+} from "../auth/middleware/rateLimit";
+import {
   initiateRegistration,
-  login,
-  logout,
-  me,
-  refresh,
   register,
   resendRegistrationOtp,
-  updateProfile,
   verifyRegistration,
-} from "../auth/auth.controller";
-import { requireAdmin, requireAuth } from "../auth/auth.middleware";
-import { requireCsrf } from "../auth/csrf";
-import { googleLimiter, loginLimiter, refreshLimiter, registerInitiateLimiter, registerLimiter, registerResendLimiter, registerVerifyLimiter } from "../auth/rateLimit";
+} from "../auth/registration/registration.controller";
 import { asyncHandler } from "../lib/api";
 
 const router = Router();

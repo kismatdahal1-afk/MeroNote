@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { PendingRegistration } from "../models";
+import { PendingRegistration } from "../../models";
 
 /**
  * Step 2 OTP foundation (no endpoints, no Resend, no sessions).

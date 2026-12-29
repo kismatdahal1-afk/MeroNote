@@ -14,8 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Request, Response } from "express";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { User } from "../../models/user.model";
-import { consumePendingOtp, hashOtp } from "../otp";
-import { initiateRegistration, resendRegistrationOtp } from "../auth.controller";
+import { consumePendingOtp, hashOtp } from "../registration/otp";
+import { initiateRegistration, resendRegistrationOtp } from "../registration/registration.controller";
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 
 vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));

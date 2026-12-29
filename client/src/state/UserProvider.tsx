@@ -11,7 +11,7 @@ import { createAuthGate, isUnauthorizedStatus } from "../lib/authGate";
  * refresh, logout/login, and future sessions.
  */
 
-type AuthStatus = "loading" | "authed" | "guest";
+type AuthStatus = "loading" | "authed" | "guest" | "error";
 
 interface UserContextValue {
   /** Authenticated user from GET /api/auth/me (null when guest). */
@@ -83,6 +83,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     const seq = gateRef.current.begin();
+    if (statusRef.current !== "authed") setStatus("loading");
     try {
       const me = await fetchMe();
       if (!gateRef.current.isCurrent(seq)) return;
@@ -91,8 +92,9 @@ export function UserProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (!gateRef.current.isCurrent(seq)) return;
       // Expired access JWT: one transparent shared refresh, then adopt.
-      // Anything else (or a failed refresh) keeps the previous contract:
-      // the session cannot be proven, so it resolves to guest.
+      // Only a definitive 401 means the session is truly dead (guest).
+      // Network/5xx/CSRF failures keep the failure state distinct so a
+      // transient error is never rendered as an unauthenticated user.
       if (err instanceof AuthError && isUnauthorizedStatus(err.status)) {
         try {
           const me = await refreshSession();
@@ -100,13 +102,21 @@ export function UserProvider({ children }: { children: ReactNode }) {
           setUser(me);
           setStatus("authed");
           return;
-        } catch {
-          // Fall through to guest below.
+        } catch (refreshErr) {
+          if (!gateRef.current.isCurrent(seq)) return;
+          if (refreshErr instanceof AuthError && isUnauthorizedStatus(refreshErr.status)) {
+            setUser(null);
+            setStatus("guest");
+            return;
+          }
+          setUser(null);
+          setStatus("error");
+          return;
         }
       }
       if (!gateRef.current.isCurrent(seq)) return;
       setUser(null);
-      setStatus("guest");
+      setStatus("error");
     }
   }, []);
 
