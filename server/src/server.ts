@@ -1,5 +1,5 @@
 import { createApp } from "./app";
-import { env } from "./config/env";
+import { env, warnIfCronSecretMissing } from "./config/env";
 import { connectDb, disconnectDb } from "./db/connection";
 
 /**
@@ -14,6 +14,7 @@ import { connectDb, disconnectDb } from "./db/connection";
  */
 
 async function main(): Promise<void> {
+  warnIfCronSecretMissing();
   await connectDb();
   const app = createApp();
   const server = app.listen(env.port, () => {

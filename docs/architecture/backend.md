@@ -34,7 +34,8 @@ client (cookies: session + refresh + CSRF)
 
 Route mounts (`routes/index.ts`): `/auth`, `/me`, `/admin`, `/search`,
 `/semesters`, `/subjects`, `/topics`, `/resources`, `/books`,
-`/notices`, `/health` (DB-independent).
+`/notices`, `/health` (DB-independent, public) and `/health/keepalive`
+(DB-independent, gated by `requireCronSecret` on `x-uptime-secret-key`).
 
 ## Important files
 

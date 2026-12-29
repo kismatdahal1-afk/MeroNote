@@ -34,6 +34,20 @@ Hosting, environment, boot, seeds, and verification commands.
   `B2_ENDPOINT ""`, `B2_KEY_ID / B2_APPLICATION_KEY / B2_BUCKET_NAME ""`,
   `MAX_PDF_BYTES` 100 MB. No `server/.env.example` exists — use
   `config/env.ts` as the variable reference. Never commit `.env`.
+- Keep-alive: `GET /api/health/keepalive` requires the
+  `x-uptime-secret-key` header matching `CRON_SECRET_KEY` (env-only,
+  read directly from `process.env`, timing-safe compare). Missing
+  header → 401; wrong or unset secret → 403; valid → 200
+  `{ ok: true, service: "meronote-api", timestamp }`. Public
+  `GET /api/health` stays unchanged and open. Cron pings are external
+  (cron-job.org every 10 min).
+- Keep-alive ops: production boot logs a non-fatal
+  `[STARTUP] WARNING` when `CRON_SECRET_KEY` is missing/empty (never
+  crashes; silent in dev/test). Valid hits emit one JSON log line
+  `{ event: "keepalive", timestamp, statusCode, durationMs, method,
+  path }` (no header/secret values). Locally, add
+  `CRON_SECRET_KEY=<local-secret>` to the gitignored `server/.env`
+  (or set it in the shell); never commit it.
 - CORS fixed origin + credentials; helmet (no CSP — JSON API);
   `x-powered-by` disabled; 404 + masked-error middleware.
 - Seeds: `seed:dev` (dev users, 8 semesters, subjects/topics/resources

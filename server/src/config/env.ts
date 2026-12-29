@@ -42,3 +42,16 @@ export const env = {
   gmailOAuthClientSecret: process.env.GMAIL_OAUTH_CLIENT_SECRET || "",
   gmailOAuthRefreshToken: process.env.GMAIL_OAUTH_REFRESH_TOKEN || "",
 };
+
+/**
+ * Non-fatal production startup check: the keep-alive route fails closed (403)
+ * when CRON_SECRET_KEY is missing, so cron-job.org pings would get 403 even
+ * though the service is up. Warn loudly without crashing boot or dev/tests.
+ */
+export function warnIfCronSecretMissing(nodeEnv: string = env.nodeEnv): void {
+  if (nodeEnv !== "production") return;
+  if ((process.env.CRON_SECRET_KEY ?? "").trim() !== "") return;
+  console.warn(
+    "[STARTUP] WARNING: CRON_SECRET_KEY is missing or empty — GET /api/health/keepalive will return 403 (fail-closed)."
+  );
+}

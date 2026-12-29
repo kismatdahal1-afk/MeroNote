@@ -15,10 +15,11 @@ How to run, verify, and extend MeroNote.
 
 ## Local setup
 
-1. `server/.env`: `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`
-   (`http://localhost:5173`), B2 vars for storage ops. No
-   `server/.env.example` exists — copy variable names from
-   `server/src/config/env.ts`.
+1. `server/.env` (gitignored): `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`
+   (`http://localhost:5173`), B2 vars for storage ops, and
+   `CRON_SECRET_KEY` to exercise `GET /api/health/keepalive` locally.
+   No `server/.env.example` exists — copy variable names from
+   `server/src/config/env.ts`. Never commit `.env` or the secret.
 2. `client` consumes `VITE_API_URL` (default `http://localhost:5000`)
    and `VITE_INSTAGRAM_URL` (landing footer).
 3. Seed dev data: `npm run seed:dev` (refuses production). Fixed
