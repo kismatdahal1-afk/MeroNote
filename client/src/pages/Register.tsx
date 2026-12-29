@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "../state/ToastProvider";
 import { useUser } from "../state/UserProvider";
 import { AuthError } from "../lib/authApi";
+import { googleErrorMessage } from "../lib/googleAuth";
 import { normalizeRegistrationFields, validateRegistrationFields } from "../lib/registrationRules";
 import { saveOtpIssuedAt, savePendingEmail } from "../lib/otpFlow";
 import { AuthField, AuthFormError, AuthSubmit, PasswordField } from "../components/auth/AuthFields";
@@ -19,7 +20,27 @@ export default function Register() {
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { status, user, initiateRegister } = useUser();
+
+  // Consume a backend Google OAuth Signup `?error=` redirect exactly once,
+  // show it in the existing form-error UI, then drop only that query param.
+  useEffect(() => {
+    const code = searchParams.get("error");
+    const message = googleErrorMessage(code);
+    if (!message) return;
+    if (
+      code === "google_signup_exists" ||
+      code === "google_email_registered" ||
+      code === "google_pending_conflict"
+    ) {
+      setAccountExists(true);
+    }
+    setError(message);
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete("error");
+    setSearchParams(cleaned, { replace: true });
+  }, []);
 
   if (status === "authed" && user) {
     return <Navigate to={user.role === "ADMIN" ? "/admin" : "/dashboard"} replace />;

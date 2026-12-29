@@ -1,10 +1,13 @@
-import type { IUser } from "../../models";
+import type { AuthProvider, IUser } from "../../models";
 
 /** Values needed to restore a pending registration if account creation fails. */
 export interface PendingOtpSnapshot {
   name: string;
   email: string;
-  passwordHash: string;
+  authProvider: AuthProvider;
+  passwordHash?: string;
+  googleId?: string;
+  profileImageUrl?: string;
   otpHash: string;
   otpSalt: string;
   attempts: number;
@@ -18,6 +21,7 @@ export interface PendingOtpSnapshot {
 export type InitiateRegistrationResult =
   | { status: "sent" }
   | { status: "existing-user" }
+  | { status: "pending-conflict" }
   | { status: "cooldown"; retryAfterSeconds: number }
   | { status: "limit"; retryAfterSeconds: number }
   | { status: "email-failed" };
@@ -40,7 +44,16 @@ export type VerifyRegistrationResult =
   | { status: "existing-user" };
 
 export type ConsumePendingResult =
-  | { status: "consumed"; email: string; name: string; passwordHash: string; snapshot: PendingOtpSnapshot }
+  | {
+      status: "consumed";
+      email: string;
+      name: string;
+      authProvider: AuthProvider;
+      passwordHash?: string;
+      googleId?: string;
+      profileImageUrl?: string;
+      snapshot: PendingOtpSnapshot;
+    }
   | { status: "invalid"; attemptsLeft: number }
   | { status: "expired" }
   | { status: "exhausted" }

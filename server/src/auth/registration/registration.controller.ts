@@ -15,6 +15,8 @@ import {
 const OTP_SENT_MESSAGE = "Verification code sent.";
 const OTP_SEND_FAILURE_MESSAGE = "We could not send the verification email. Please try again.";
 const OTP_DUPLICATE_MESSAGE = "An account with this email already exists.";
+const OTP_PROVIDER_CONFLICT_MESSAGE =
+  "A Google sign-up verification is already pending for this email. Please verify that email or wait for it to expire.";
 const OTP_NO_PENDING_MESSAGE = "No pending verification found for this email. Please start registration first.";
 const OTP_EXPIRED_MESSAGE = "Verification code has expired. Please request a new one.";
 const OTP_COOLDOWN_MESSAGE = "Please wait before requesting another code.";
@@ -46,6 +48,10 @@ export async function initiateRegistration(req: Request, res: Response): Promise
   const outcome = await initiateRegistrationService(input);
   if (outcome.status === "existing-user") {
     res.status(409).json({ status: "error", message: OTP_DUPLICATE_MESSAGE });
+    return;
+  }
+  if (outcome.status === "pending-conflict") {
+    res.status(409).json({ status: "error", message: OTP_PROVIDER_CONFLICT_MESSAGE });
     return;
   }
   if (outcome.status === "cooldown") {

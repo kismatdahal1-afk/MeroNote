@@ -79,10 +79,11 @@ export function loginRequest(email: string, password: string, remember: boolean)
 }
 
 /**
- * OTP registration (the only manual signup path; Google OAuth is untouched).
- * Initiate/resend return `{status,message}` (no session); verify returns the
- * `AuthUser` and sets the normal session cookies, like login.
- * All three stay CSRF-exempt pre-session.
+ * OTP registration: manual initiation creates a password pending record;
+ * Google signup creates a Google pending record server-side, then both share
+ * verify/resend here. Initiate/resend return `{status,message}` (no session);
+ * verify returns the `AuthUser` and sets the normal session cookies, like
+ * login. All three stay CSRF-exempt pre-session.
  */
 export function initiateRegisterRequest(
   name: string,

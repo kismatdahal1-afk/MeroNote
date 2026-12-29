@@ -49,6 +49,8 @@ export const USER_ROLES = ["USER", "ADMIN"] as const;
 /** How a MeroNote user authenticates (Step 3: single users collection). */
 export const AUTH_PROVIDERS = ["password", "google"] as const;
 
+export type AuthProvider = (typeof AUTH_PROVIDERS)[number];
+
 /** User-specific semester plan status (Phase 16). Mirrors the existing
  *  frontend SemesterUserStatus terminology: upcoming | ongoing | passed. */
 export const SEMESTER_USER_STATUSES = ["upcoming", "ongoing", "passed"] as const;

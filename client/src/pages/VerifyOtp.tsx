@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useToast } from "../state/ToastProvider";
 import { useUser } from "../state/UserProvider";
 import { AuthError } from "../lib/authApi";
@@ -11,37 +11,42 @@ import {
   OTP_VALIDITY_SECONDS,
   clearOtpIssuedAt,
   clearPendingEmail,
+  savePendingEmail,
   formatCountdownMMSS,
   isValidOtpFormat,
   maskEmail,
   readOtpIssuedAt,
   readPendingEmail,
   remainingOtpSeconds,
+  resolveOtpEmail,
   saveOtpIssuedAt,
   shouldAutoSubmitOtp,
   shouldRestartOtpFlow,
 } from "../lib/otpFlow";
-import { normalizeRegistrationEmail } from "../lib/registrationRules";
 
 /**
- * Step 5 OTP verification page (manual registration only).
+ * OTP verification page (manual signup and Google signup).
  * Rendered inside the shared AuthLayout shell, so the card, illustration,
- * Google button, and responsive behavior match Login/Register exactly.
- * Holds no password and no tokens: only the pending email (location state
- * with a sessionStorage fallback) plus the in-memory OTP being typed.
+ * and responsive behavior match Login/Register exactly.
+ * Holds no password and no tokens: only the pending email (Google redirect
+ * query -> location state -> sessionStorage fallback) plus the in-memory OTP
+ * being typed. The query email is removed from the URL after it is consumed.
  */
 export default function VerifyOtp() {
   const location = useLocation();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToast();
   const { status, user, verifyOtp, resendOtp } = useUser();
 
-  const [email] = useState(() => {
-    const fromState = (location.state as { email?: unknown } | null)?.email;
-    if (typeof fromState === "string" && fromState) return normalizeRegistrationEmail(fromState);
-    const saved = readPendingEmail();
-    return saved ? normalizeRegistrationEmail(saved) : "";
-  });
+  const [resolvedEmail] = useState(() =>
+    resolveOtpEmail({
+      queryEmail: searchParams.get("email"),
+      stateEmail: (location.state as { email?: unknown } | null)?.email,
+      storedEmail: readPendingEmail(),
+    }),
+  );
+  const email = resolvedEmail.email;
   const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
   const [accountExists, setAccountExists] = useState(false);
@@ -52,11 +57,26 @@ export default function VerifyOtp() {
   // enforces expiry). Reconstructed from the stored issuance timestamp so a
   // page refresh shows the true remainder instead of a full window.
   // Independent from the resend cooldown below.
-  const [expiresIn, setExpiresIn] = useState(() => remainingOtpSeconds(readOtpIssuedAt()));
+  const [expiresIn, setExpiresIn] = useState(() =>
+    resolvedEmail.fromQuery ? OTP_VALIDITY_SECONDS : remainingOtpSeconds(readOtpIssuedAt()),
+  );
   // Once the pending record is expired, consumed, or removed server-side the
   // only recovery is a brand-new registration (expired OTPs are not revived).
   const [requiresRestart, setRequiresRestart] = useState(false);
   const isExpired = requiresRestart || expiresIn <= 0;
+
+  // Google signup redirects here with only the email query. Persist the
+  // non-sensitive routing context, stamp a fresh OTP timer, and strip the
+  // query from the URL. StrictMode-safe: rerunning is idempotent.
+  useEffect(() => {
+    if (!resolvedEmail.fromQuery || !email) return;
+    savePendingEmail(email);
+    saveOtpIssuedAt();
+    const cleaned = new URLSearchParams(searchParams);
+    cleaned.delete("email");
+    setSearchParams(cleaned, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the initial redirect once
+  }, []);
 
   useEffect(() => {
     if (cooldown <= 0 && expiresIn <= 0) return;

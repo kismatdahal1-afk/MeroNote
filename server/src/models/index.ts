@@ -19,3 +19,4 @@ export * from "./downloadHistory.model";
 export * from "./userPreferences.model";
 export * from "./refreshToken.model";
 export * from "./pendingRegistration.model";
+export * from "./oauthTransaction.model";

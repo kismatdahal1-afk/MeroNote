@@ -1,12 +1,13 @@
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 import type { IPendingRegistration } from "../../models";
-import { createUser, findUserByEmail } from "../repositories/user.repository";
+import { createUser, findUserByEmail, findUserByGoogleId } from "../repositories/user.repository";
 import { hashPassword } from "../security/password";
 import { OTP_SEND_LIMIT, OTP_SEND_WINDOW_SECONDS, isExpired } from "./otp";
 import {
   generateOtpCredentials,
   createPendingRegistration,
   consumePendingOtp,
+  pendingAuthProvider,
   pendingSnapshotOf,
   type CreatedPending,
 } from "./otp.service";
@@ -17,6 +18,7 @@ import {
   restorePendingSnapshot,
   rollbackPendingRotation,
   rotatePendingRecord,
+  type PendingRotationExtra,
 } from "./registration.repository";
 import type {
   InitiateRegistrationResult,
@@ -44,7 +46,7 @@ type RotationOutcome =
 async function attemptActiveRotation(
   current: IPendingRegistration,
   now: Date,
-  extraSet?: { name: string; passwordHash: string },
+  extraSet?: PendingRotationExtra,
 ): Promise<RotationOutcome> {
   if (now.getTime() < current.resendAvailableAt.getTime()) {
     return { status: "cooldown", retryAfterSeconds: retryAfterSeconds(current.resendAvailableAt, now) };
@@ -103,6 +105,7 @@ async function deliverAndCommit(
 /**
  * Start manual registration: validate existence, hash the password, create or
  * rotate a pending record, and send its OTP. Never creates a User or session.
+ * An active Google pending record is never converted into a password record.
  */
 export async function initiateRegistration(input: {
   name: string;
@@ -125,6 +128,7 @@ export async function initiateRegistration(input: {
         await deleteExpiredPendingById(String(current._id), now);
         continue;
       }
+      if (pendingAuthProvider(current) !== "password") return { status: "pending-conflict" };
 
       const rotation = await attemptActiveRotation(current, now, { name, passwordHash });
       if (rotation.status === "stale") continue;
@@ -138,7 +142,86 @@ export async function initiateRegistration(input: {
 
     let created: CreatedPending;
     try {
-      created = await createPendingRegistration({ name, email, passwordHash, now });
+      created = await createPendingRegistration({
+        name,
+        email,
+        authProvider: "password",
+        passwordHash,
+        now,
+      });
+    } catch (err) {
+      if ((err as { code?: number }).code === 11000) continue;
+      throw err;
+    }
+
+    const delivered = await deliverAndCommit(email, created.otp, () =>
+      deletePendingByOtpHash(created.pendingId, created.otpHash),
+    );
+    return delivered === "sent" ? { status: "sent" } : { status: "email-failed" };
+  }
+
+  throw new Error("Pending registration state changed concurrently.");
+}
+
+/**
+ * Start Google registration OTP: only a verified, brand-new Google identity
+ * reaches this function. Existing users are rejected before any pending record
+ * or email is created. An active pending record for the same Google identity
+ * is rotated to a fresh OTP subject to the shared cooldown/send budget; a
+ * different provider or Google subject is rejected without changes.
+ */
+export async function initiateGoogleRegistration(input: {
+  name: string;
+  email: string;
+  googleId: string;
+  profileImageUrl?: string;
+}): Promise<InitiateRegistrationResult> {
+  const email = input.email.trim().toLowerCase();
+  const googleId = input.googleId.trim();
+  if (!googleId) throw new Error("Google registration requires a Google identity.");
+  const fallbackName = email.split("@")[0] ?? "";
+  const name = (input.name.trim() || fallbackName || "Student").slice(0, 80);
+
+  if ((await findUserByEmail(email)) || (await findUserByGoogleId(googleId))) {
+    return { status: "existing-user" };
+  }
+
+  for (let attempt = 0; attempt < MAX_CLAIM_ATTEMPTS; attempt++) {
+    const now = new Date();
+    const current = await findPendingByEmailWithSecrets(email);
+
+    if (current) {
+      if (isExpired(current.expiresAt, now)) {
+        await deleteExpiredPendingById(String(current._id), now);
+        continue;
+      }
+      if (pendingAuthProvider(current) !== "google" || current.googleId !== googleId) {
+        return { status: "pending-conflict" };
+      }
+
+      const rotation = await attemptActiveRotation(current, now, {
+        name,
+        profileImageUrl: input.profileImageUrl ?? null,
+      });
+      if (rotation.status === "stale") continue;
+      if (rotation.status === "cooldown" || rotation.status === "limit") return rotation;
+
+      const delivered = await deliverAndCommit(email, rotation.otp, () =>
+        rollbackPendingRotation(rotation.id, rotation.newOtpHash, rotation.snapshot),
+      );
+      return delivered === "sent" ? { status: "sent" } : { status: "email-failed" };
+    }
+
+    let created: CreatedPending;
+    try {
+      created = await createPendingRegistration({
+        name,
+        email,
+        authProvider: "google",
+        googleId,
+        ...(input.profileImageUrl ? { profileImageUrl: input.profileImageUrl } : {}),
+        now,
+      });
     } catch (err) {
       if ((err as { code?: number }).code === 11000) continue;
       throw err;
@@ -155,7 +238,8 @@ export async function initiateRegistration(input: {
 
 /**
  * Rotate an active, unexpired pending registration to a fresh OTP. Expired or
- * consumed records are never revived.
+ * consumed records are never revived. Works for both password and Google
+ * pending records (provider identity fields are preserved).
  */
 export async function resendRegistrationOtp(emailInput: string): Promise<ResendRegistrationResult> {
   const email = emailInput.trim().toLowerCase();
@@ -197,6 +281,27 @@ export async function verifyRegistrationOtp(
     const existing = await findUserByEmail(email);
     if (existing) return { status: "existing-user" };
 
+    if (consumed.authProvider === "google") {
+      if (!consumed.googleId) throw new Error("Pending Google registration is missing its identity.");
+      if (await findUserByGoogleId(consumed.googleId)) return { status: "existing-user" };
+
+      try {
+        const user = await createUser({
+          name: consumed.name,
+          email: consumed.email,
+          authProvider: "google",
+          googleId: consumed.googleId,
+          ...(consumed.profileImageUrl ? { profileImageUrl: consumed.profileImageUrl } : {}),
+          role: "USER",
+        });
+        return { status: "created", user };
+      } catch (err) {
+        if ((err as { code?: number }).code === 11000) return { status: "existing-user" };
+        throw err;
+      }
+    }
+
+    if (!consumed.passwordHash) throw new Error("Pending password registration is missing its password hash.");
     try {
       const user = await createUser({
         name: consumed.name,

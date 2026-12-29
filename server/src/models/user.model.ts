@@ -55,7 +55,14 @@ const userSchema = new Schema<IUser>(
     authProvider: { type: String, required: false, enum: AUTH_PROVIDERS, default: "password" },
     // Google stable subject/sub. Sparse unique: many password users coexist
     // without an ID while each Google identity stays unique. No null default.
-    googleId: { type: String, required: false, unique: true, sparse: true },
+    googleId: {
+      type: String,
+      required: function (this: IUser) {
+        return this.authProvider === "google";
+      },
+      unique: true,
+      sparse: true,
+    },
     // External profile-image URL only (reference string; no binary stored).
     profileImageUrl: { type: String, required: false, trim: true, maxlength: 2048 },
     role: { type: String, required: true, enum: USER_ROLES, default: "USER" },

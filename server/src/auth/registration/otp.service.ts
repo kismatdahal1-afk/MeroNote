@@ -16,6 +16,7 @@ import {
   findPendingForRecheck,
   incrementPendingAttempts,
 } from "./registration.repository";
+import type { AuthProvider } from "../../models";
 import type { ConsumePendingResult, PendingOtpSnapshot } from "./registration.types";
 
 /**
@@ -52,10 +53,13 @@ export function generateOtpCredentials(now: Date = new Date()): GeneratedOtpCred
   };
 }
 
-export function pendingSnapshotOf(pending: {
+export interface PendingSnapshotSource {
   name: string;
   email: string;
-  passwordHash: string;
+  authProvider?: AuthProvider;
+  passwordHash?: string;
+  googleId?: string;
+  profileImageUrl?: string;
   otpHash: string;
   otpSalt: string;
   attempts: number;
@@ -64,11 +68,17 @@ export function pendingSnapshotOf(pending: {
   resendAvailableAt: Date;
   sendCount: number;
   firstSentAt: Date;
-}): PendingOtpSnapshot {
-  return {
+}
+
+export function pendingAuthProvider(pending: { authProvider?: AuthProvider }): AuthProvider {
+  return pending.authProvider ?? "password";
+}
+
+export function pendingSnapshotOf(pending: PendingSnapshotSource): PendingOtpSnapshot {
+  const snapshot: PendingOtpSnapshot = {
     name: pending.name,
     email: pending.email,
-    passwordHash: pending.passwordHash,
+    authProvider: pendingAuthProvider(pending),
     otpHash: pending.otpHash,
     otpSalt: pending.otpSalt,
     attempts: pending.attempts,
@@ -78,20 +88,39 @@ export function pendingSnapshotOf(pending: {
     sendCount: pending.sendCount,
     firstSentAt: pending.firstSentAt,
   };
+  if (pending.passwordHash !== undefined) snapshot.passwordHash = pending.passwordHash;
+  if (pending.googleId !== undefined) snapshot.googleId = pending.googleId;
+  if (pending.profileImageUrl !== undefined) snapshot.profileImageUrl = pending.profileImageUrl;
+  return snapshot;
 }
 
-export async function createPendingRegistration(input: {
+export interface CreatePendingRegistrationInput {
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash?: string;
+  authProvider?: AuthProvider;
+  googleId?: string;
+  profileImageUrl?: string;
   now?: Date;
-}): Promise<CreatedPending> {
+}
+
+export async function createPendingRegistration(input: CreatePendingRegistrationInput): Promise<CreatedPending> {
+  const provider = pendingAuthProvider(input);
+  if (provider === "password" && !input.passwordHash) {
+    throw new Error("Password registration requires a password hash.");
+  }
+  if (provider === "google" && !input.googleId) {
+    throw new Error("Google registration requires a Google identity.");
+  }
   const now = input.now ?? new Date();
   const credentials = generateOtpCredentials(now);
   const pending = await createPendingRecord({
     name: input.name,
     email: input.email.trim().toLowerCase(),
-    passwordHash: input.passwordHash,
+    authProvider: provider,
+    ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
+    ...(input.googleId !== undefined ? { googleId: input.googleId } : {}),
+    ...(input.profileImageUrl !== undefined ? { profileImageUrl: input.profileImageUrl } : {}),
     otpHash: credentials.otpHash,
     otpSalt: credentials.otpSalt,
     attempts: 0,
@@ -141,12 +170,16 @@ export async function consumePendingOtp(
   });
   if (!deleted) return recheckPending(String(pending._id), now);
 
+  const snapshot = pendingSnapshotOf(pending);
   return {
     status: "consumed",
     email: pending.email,
     name: pending.name,
-    passwordHash: pending.passwordHash,
-    snapshot: pendingSnapshotOf(pending),
+    authProvider: snapshot.authProvider,
+    ...(snapshot.passwordHash !== undefined ? { passwordHash: snapshot.passwordHash } : {}),
+    ...(snapshot.googleId !== undefined ? { googleId: snapshot.googleId } : {}),
+    ...(snapshot.profileImageUrl !== undefined ? { profileImageUrl: snapshot.profileImageUrl } : {}),
+    snapshot,
   };
 }
 

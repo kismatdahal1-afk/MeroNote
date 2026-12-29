@@ -18,6 +18,7 @@ import {
   readOtpIssuedAt,
   readPendingEmail,
   remainingOtpSeconds,
+  resolveOtpEmail,
   saveOtpIssuedAt,
   savePendingEmail,
   shouldAutoSubmitOtp,
@@ -302,6 +303,34 @@ describe("otpFlow helpers", () => {
     expect(distributePastedOtp("12", 2, "34").focusIndex).toBe(4);
     expect(distributePastedOtp("", 0, "5").focusIndex).toBe(1);
     expect(distributePastedOtp("12", 4, "345").focusIndex).toBe(5);
+  });
+
+  it("resolves the OTP email from redirect query, navigation state, then stored email", () => {
+    expect(
+      resolveOtpEmail({
+        queryEmail: "  Google.User@Example.COM ",
+        stateEmail: "state@example.com",
+        storedEmail: "stored@example.com",
+      }),
+    ).toEqual({ email: "google.user@example.com", fromQuery: true });
+    expect(
+      resolveOtpEmail({
+        queryEmail: "   ",
+        stateEmail: " State@Example.com ",
+        storedEmail: "stored@example.com",
+      }),
+    ).toEqual({ email: "state@example.com", fromQuery: false });
+    expect(
+      resolveOtpEmail({
+        queryEmail: null,
+        stateEmail: null,
+        storedEmail: " Stored@Example.com ",
+      }),
+    ).toEqual({ email: "stored@example.com", fromQuery: false });
+    expect(resolveOtpEmail({ queryEmail: null, stateEmail: 42, storedEmail: "" })).toEqual({
+      email: "",
+      fromQuery: false,
+    });
   });
 
   it("overwrites the timestamp on resend without touching anything else", () => {

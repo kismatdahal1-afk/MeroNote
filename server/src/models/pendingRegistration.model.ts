@@ -1,12 +1,17 @@
 import { Schema, model, type Document } from "mongoose";
+import { AUTH_PROVIDERS, type AuthProvider } from "./enums";
 
 /**
- * Pending manual-registration records for the OTP-gated signup flow.
+ * Pending signup records for the OTP-gated registration flow.
  *
  * A document exists only between registration initiation and successful OTP
  * verification. No `User` document and no session is created while a pending
- * record is alive. On successful verification the bcrypt `passwordHash` is
- * copied verbatim to `users.passwordHash` and this record is deleted.
+ * record is alive. On successful verification the pending identity is copied
+ * to a new `User` document and this record is deleted.
+ *
+ * Password records carry a bcrypt `passwordHash`. Google records carry the
+ * verified stable `googleId` + optional external `profileImageUrl` instead and
+ * have no password. Pending records are never linked across providers.
  *
  * Security rules:
  * - `passwordHash` is bcrypt only (created with the existing `hashPassword`
@@ -24,8 +29,14 @@ import { Schema, model, type Document } from "mongoose";
 export interface IPendingRegistration extends Document {
   email: string;
   name: string;
-  /** Bcrypt hash of the requested password (never plaintext). */
-  passwordHash: string;
+  /** Provider of the pending account; legacy records without it are password. */
+  authProvider: AuthProvider;
+  /** Bcrypt hash of the requested password (password records only). */
+  passwordHash?: string;
+  /** Verified Google stable subject/sub (Google records only). */
+  googleId?: string;
+  /** Validated Google profile picture URL (Google records only; optional). */
+  profileImageUrl?: string;
   /** HMAC-SHA256 of the OTP with server pepper + per-record salt. */
   otpHash: string;
   /** Per-record 16-byte hex salt mixed into the OTP hash. */
@@ -61,8 +72,25 @@ const pendingRegistrationSchema = new Schema<IPendingRegistration>(
     },
     // Same constraints as users.name and the manual registration validator.
     name: { type: String, required: true, trim: true, minlength: 1, maxlength: 80 },
-    // Bcrypt hash only. Never selected by default; never returned via API.
-    passwordHash: { type: String, required: true, select: false },
+    // Legacy documents without this field are read as password registrations.
+    authProvider: { type: String, required: false, enum: AUTH_PROVIDERS, default: "password" },
+    // Bcrypt hash only (password provider). Never selected by default; never returned via API.
+    passwordHash: {
+      type: String,
+      required: function (this: IPendingRegistration) {
+        return (this.authProvider ?? "password") === "password";
+      },
+      select: false,
+    },
+    // Verified Google identity (Google provider). Never client-supplied.
+    googleId: {
+      type: String,
+      required: function (this: IPendingRegistration) {
+        return (this.authProvider ?? "password") === "google";
+      },
+      trim: true,
+    },
+    profileImageUrl: { type: String, required: false, trim: true, maxlength: 2048 },
     // OTP hash material. Never selected by default; never returned via API.
     otpHash: { type: String, required: true, select: false },
     otpSalt: { type: String, required: true, select: false },
