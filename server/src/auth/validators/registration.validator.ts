@@ -24,8 +24,7 @@ export function parseRegistrationInput(body: unknown): RegistrationInput {
 }
 
 /**
- * Manual-registration field validation shared by legacy `register` and the
- * OTP initiation flow, so neither can drift weaker than the other. Returns
+ * Manual-registration field validation for the OTP initiation flow. Returns
  * the 400 message or null when valid.
  */
 export function validateRegistrationFields(input: RegistrationInput): string | null {
@@ -38,8 +37,11 @@ export function validateRegistrationFields(input: RegistrationInput): string | n
   if (!EMAIL_PATTERN.test(input.email) || input.email.length > 254) {
     return "Enter a valid email address.";
   }
-  if (input.password.length < MIN_PASSWORD_LENGTH || input.password.length > MAX_PASSWORD_LENGTH) {
+  if (input.password.length < MIN_PASSWORD_LENGTH) {
     return "Password must be at least 8 characters.";
+  }
+  if (input.password.length > MAX_PASSWORD_LENGTH) {
+    return "Password must be at most 128 characters.";
   }
   if (WHITESPACE_PATTERN.test(input.password)) {
     return "Password must not contain spaces.";

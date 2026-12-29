@@ -14,7 +14,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Request, Response } from "express";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { User } from "../../models/user.model";
-import { consumePendingOtp, hashOtp } from "../registration/otp";
+import { hashOtp } from "../registration/otp";
+import { consumePendingOtp } from "../registration/otp.service";
 import { initiateRegistration, resendRegistrationOtp } from "../registration/registration.controller";
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 
@@ -171,6 +172,36 @@ describe("POST /register/initiate", () => {
     expect(await User.countDocuments({})).toBe(0);
   });
 
+  it("replaces an expired pending with a fresh registration instead of reviving it", async () => {
+    const first = fakeRes();
+    await initiateRegistration(bodyReq({ ...VALID }), first as unknown as Response);
+    expect(first.statusCode).toBe(200);
+
+    await PendingRegistration.updateOne(
+      { email: VALID.email },
+      {
+        $set: {
+          expiresAt: new Date(Date.now() - 1000),
+          resendAvailableAt: new Date(Date.now() - 1000),
+          sendCount: 5,
+        },
+      },
+    ).exec();
+
+    const fresh = fakeRes();
+    await initiateRegistration(bodyReq({ ...VALID }), fresh as unknown as Response);
+    expect(fresh.statusCode).toBe(200);
+    expect(mockedSend).toHaveBeenCalledTimes(2);
+
+    const doc = await PendingRegistration.findOne({ email: VALID.email }).exec();
+    expect(doc?.attempts).toBe(0);
+    expect(doc?.sendCount).toBe(1);
+    expect(doc ? doc.expiresAt.getTime() - Date.now() : 0).toBeGreaterThan(115_000);
+    expect(doc ? doc.resendAvailableAt.getTime() - Date.now() : 0).toBeGreaterThan(55_000);
+    expect(await PendingRegistration.countDocuments({})).toBe(1);
+    expect(await User.countDocuments({})).toBe(0);
+  });
+
   it("stops for an already-registered email without sending or staging", async () => {
     const created = await User.create({
       name: "Existing",
@@ -220,6 +251,34 @@ describe("POST /register/resend", () => {
     expect(await User.countDocuments({})).toBe(0);
     expect(Object.keys(res.cookies)).toHaveLength(0);
     assertNoSecrets(res.body, [firstOtp, secondOtp, VALID.password]);
+  });
+
+  it("rejects an expired pending registration without rotating, sending, or reviving it", async () => {
+    const initRes = fakeRes();
+    await initiateRegistration(bodyReq({ ...VALID }), initRes as unknown as Response);
+    expect(initRes.statusCode).toBe(200);
+
+    await PendingRegistration.updateOne(
+      { email: VALID.email },
+      {
+        $set: {
+          expiresAt: new Date(Date.now() - 1000),
+          resendAvailableAt: new Date(Date.now() - 1000),
+        },
+      },
+    ).exec();
+
+    const res = fakeRes();
+    await resendRegistrationOtp(bodyReq({ email: VALID.email }), res as unknown as Response);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({
+      status: "error",
+      message: "Verification code has expired. Please request a new one.",
+    });
+    expect(mockedSend).toHaveBeenCalledTimes(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(await User.countDocuments({})).toBe(0);
+    expect(Object.keys(res.cookies)).toHaveLength(0);
   });
 
   it("returns 400 when no pending registration exists", async () => {

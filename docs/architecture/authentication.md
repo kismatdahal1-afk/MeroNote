@@ -9,9 +9,9 @@ is the single source of truth.
 
 Scope of this document: the Phase 1 foundation (password login, session
 creation/restoration/rotation, logout, current user, protected routes,
-authentication middleware) plus the provisional registration/Google code
-that was relocated and preserved from the previous implementation. Phase 2
-will rebuild registration/OTP; Phase 3 will rebuild Google OAuth.
+authentication middleware), the Phase 2 OTP-gated manual registration flow,
+and the provisional Google code preserved from the previous implementation.
+Phase 3 will rebuild Google OAuth.
 
 ## Backend structure
 
@@ -45,7 +45,12 @@ server/src/auth/
   utils/
     auth.helpers.ts             body reading + SafeUser projection
   registration/
-    otp.ts, registration.controller.ts   provisional Phase 2 surface
+    otp.ts                      OTP policy constants and crypto primitives
+    otp.service.ts              pending create / consume lifecycle
+    registration.repository.ts  atomic pending persistence + hash guards
+    registration.service.ts     initiate / resend / verify orchestration
+    registration.controller.ts  HTTP validation and response mapping
+    registration.types.ts       outcome and snapshot types
   google/
     google.oauth.ts, google.controller.ts   provisional Phase 3 surface
   promote.ts                    dev-only admin promotion helper
@@ -90,6 +95,40 @@ internal errors, and secrets never appear in responses or logs.
 6. On success, `session.service.issueSession` creates the session and the
    response returns only `SafeUser` (`id`, `name`, `email`, `role`,
    optional `profileImageUrl`).
+
+## Registration flow (email OTP)
+
+Manual registration creates no `User` and issues no session until the email
+OTP is verified. A pending registration stores the trimmed name, normalized
+(lowercased) email, bcrypt password hash, OTP HMAC, and timing/attempt
+counters. Input rules mirror the client: names up to 80 characters, valid
+email up to 254 characters, and 8–128 character passwords with uppercase,
+lowercase, number, special character, and no whitespace.
+
+1. `POST /api/auth/register/initiate` validates fields, rejects an existing
+   account with 409, and atomically creates or rotates a pending record.
+   Sending the OTP email is followed by commit; a failed send rolls the
+   pending change back (best effort) and returns a generic 500.
+2. `POST /api/auth/register/resend` requires an active pending record. A
+   missing record returns 400; an expired record is deleted and returns 400
+   without sending (expired OTPs are never revived). Within the 60s cooldown
+   or 5-sends-per-10-minutes budget it returns 429 with `retryAfterSeconds`.
+3. `POST /api/auth/register/verify` atomically consumes the pending record,
+   creates the `User` from trusted pending data, and issues the normal
+   session (201 + `SafeUser`). A wrong code increments attempts; the fifth
+   wrong attempt exhausts the OTP (429 with remaining lifetime). Expired,
+   consumed, or missing records cannot be verified. Duplicate creation
+   returns 409. Unexpected failures after OTP consumption restore the pending
+   snapshot for retry.
+
+OTP policy: 6 digits (`crypto.randomInt`), 120s expiry, max 5 wrong
+attempts, 60s resend cooldown, 5 sends per 10 minutes. Only HMAC-SHA256 with
+a per-record salt and server-side pepper is stored; plaintext OTPs and
+passwords are never logged or returned. TTL indexes are cleanup only;
+expiry and attempts are checked server-side. Rotation, attempt increments,
+consumption, and rollback writes are guarded by the expected `otpHash` (and
+rotation additionally pins cooldown/send-window fields), preventing stale
+concurrent requests from overwriting a newer OTP.
 
 ## Session lifecycle
 
@@ -184,7 +223,8 @@ Anonymous logout simply clears cookies and returns success.
   are 403 and never invalidate the session; both session and refresh
   cookies count as credentials.
 - Rate limiting: isolated in-memory buckets per credential endpoint
-  (login, registration, OTP, Google, refresh).
+  (login, registration initiate/resend/verify, Google, refresh), plus
+  per-email OTP cooldown and send budgets enforced atomically in MongoDB.
 - Client race hardening: `lib/authGate.ts` generation guard drops stale
   async completions; `lib/authRefresh.ts` shares one refresh request
   across concurrent 401s; `hooks/useApiQuery.ts` refreshes once then
@@ -201,10 +241,9 @@ Anonymous logout simply clears cookies and returns success.
 | `GET /api/auth/me` | requireAuth | no | current SafeUser |
 | `PATCH /api/auth/me` | requireAuth | yes | update display name |
 | `GET /api/auth/admin/ping` | requireAuth + requireAdmin | no | authorization probe |
-| `POST /api/auth/register` | public | exempt | provisional legacy immediate registration |
-| `POST /api/auth/register/initiate` | public | exempt | provisional OTP registration start |
-| `POST /api/auth/register/resend` | public | exempt | provisional OTP resend |
-| `POST /api/auth/register/verify` | public | exempt | provisional OTP verify + create User |
+| `POST /api/auth/register/initiate` | public | exempt | start/resend OTP registration; sends code, creates no User |
+| `POST /api/auth/register/resend` | public | exempt | rotate active pending OTP and send a new code |
+| `POST /api/auth/register/verify` | public | exempt | consume OTP, create User, issue session |
 | `GET /api/auth/google` | public | n/a | provisional Google OAuth start |
 | `GET /api/auth/google/callback` | public (state cookie) | n/a | provisional Google OAuth callback |
 
@@ -220,9 +259,14 @@ Anonymous logout simply clears cookies and returns success.
 - `lib/authGate.ts` — transition generation guard + 401 classification.
 - `lib/csrf.ts` — reads CSRF cookie, bootstraps when absent, sends header.
 - `components/auth/RequireAuth.tsx` — protected/admin route guards.
-- `pages/Login.tsx` — existing login form wired to the new API, disables
-  repeat submissions, shows validation/auth errors, preserves safe `next`
+- `pages/Login.tsx` — login form wired to the new API, disables repeat
+  submissions, shows validation/auth errors, preserves safe `next`
   destination, role-aware redirects.
+- `pages/Register.tsx` / `pages/VerifyOtp.tsx` — OTP registration forms;
+  `lib/registrationRules.ts` mirrors server normalization/validation,
+  `lib/otpFlow.ts` manages pending-email/timer helpers and expired-flow
+  restart detection. Duplicate accounts are guided to login; expired,
+  consumed, or missing pending OTPs guide users to start registration again.
 
 ## Compatibility
 
@@ -232,12 +276,8 @@ Anonymous logout simply clears cookies and returns success.
 - Environment variable names unchanged (`JWT_SECRET`, `JWT_EXPIRES_DAYS`,
   `MONGODB_URI`, `CLIENT_URL`, Google OAuth vars, Gmail/OTP vars, B2 vars).
 
-## Phase 2–4 extension points
+## Phase 3–4 extension points
 
-- **Phase 2 (Registration/OTP):** rebuild `registration/` cleanly; remove the
-  legacy immediate `POST /register` path; keep pending registrations unable
-  to authenticate until OTP verification creates the User; reuse
-  `user.repository` + `session.service`.
 - **Phase 3 (Google OAuth):** split login/signup intents bound to the OAuth
   state; Google Login accepts existing Google accounts only; Google Signup
   requires OTP before account creation and never links to password
@@ -248,5 +288,5 @@ Anonymous logout simply clears cookies and returns success.
 ## Known limitations
 
 - In-memory rate limiters assume a single server instance.
-- Current registration/Google endpoints are provisional and will be
-  replaced by Phases 2–3.
+- Current Google OAuth endpoints remain provisional and will be replaced
+  by Phase 3.

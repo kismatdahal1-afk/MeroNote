@@ -21,6 +21,7 @@ import {
   saveOtpIssuedAt,
   savePendingEmail,
   shouldAutoSubmitOtp,
+  shouldRestartOtpFlow,
 } from "../otpFlow";
 
 /**
@@ -260,6 +261,16 @@ describe("otpFlow helpers", () => {
     // A failed code never resubmits itself; editing to a new code re-arms.
     expect(shouldAutoSubmitOtp("123456", false, "123456")).toBe(false);
     expect(shouldAutoSubmitOtp("654321", false, "123456")).toBe(true);
+  });
+
+  it("detects when an OTP error requires a fresh registration", () => {
+    expect(shouldRestartOtpFlow(400, "Verification code has expired. Please request a new one.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "No pending verification found for this email. Please start registration first.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "This verification code has already been used. Please request a new one.")).toBe(true);
+    expect(shouldRestartOtpFlow(400, "Incorrect verification code.")).toBe(false);
+    expect(shouldRestartOtpFlow(409, "An account with this email already exists.")).toBe(false);
+    expect(shouldRestartOtpFlow(429, "Too many incorrect attempts. Please request a new code.")).toBe(false);
+    expect(shouldRestartOtpFlow(500, "Internal server error.")).toBe(false);
   });
 
   it("distributes pasted digits from the focused box", () => {

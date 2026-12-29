@@ -19,7 +19,9 @@ import {
   remainingOtpSeconds,
   saveOtpIssuedAt,
   shouldAutoSubmitOtp,
+  shouldRestartOtpFlow,
 } from "../lib/otpFlow";
+import { normalizeRegistrationEmail } from "../lib/registrationRules";
 
 /**
  * Step 5 OTP verification page (manual registration only).
@@ -36,8 +38,9 @@ export default function VerifyOtp() {
 
   const [email] = useState(() => {
     const fromState = (location.state as { email?: unknown } | null)?.email;
-    if (typeof fromState === "string" && fromState) return fromState;
-    return readPendingEmail();
+    if (typeof fromState === "string" && fromState) return normalizeRegistrationEmail(fromState);
+    const saved = readPendingEmail();
+    return saved ? normalizeRegistrationEmail(saved) : "";
   });
   const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
@@ -50,6 +53,10 @@ export default function VerifyOtp() {
   // page refresh shows the true remainder instead of a full window.
   // Independent from the resend cooldown below.
   const [expiresIn, setExpiresIn] = useState(() => remainingOtpSeconds(readOtpIssuedAt()));
+  // Once the pending record is expired, consumed, or removed server-side the
+  // only recovery is a brand-new registration (expired OTPs are not revived).
+  const [requiresRestart, setRequiresRestart] = useState(false);
+  const isExpired = requiresRestart || expiresIn <= 0;
 
   useEffect(() => {
     if (cooldown <= 0 && expiresIn <= 0) return;
@@ -66,12 +73,12 @@ export default function VerifyOtp() {
   // stops a failed code from resubmitting itself when loading settles.
   const lastAutoSubmittedRef = useRef("");
   useEffect(() => {
-    if (shouldAutoSubmitOtp(otp, busy, lastAutoSubmittedRef.current)) {
+    if (!isExpired && shouldAutoSubmitOtp(otp, busy, lastAutoSubmittedRef.current)) {
       lastAutoSubmittedRef.current = otp;
       void submitOtp(otp);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- submitOtp intentionally excluded (see above)
-  }, [otp, busy]);
+  }, [otp, busy, isExpired]);
 
   if (status === "authed" && user) {
     return <Navigate to={user.role === "ADMIN" ? "/admin" : "/dashboard"} replace />;
@@ -85,6 +92,10 @@ export default function VerifyOtp() {
     // Disabled buttons don't stop every implicit (Enter-key) submit, and
     // the auto-submit effect can race a manual submit: one busy gate total.
     if (busy) return;
+    if (isExpired) {
+      setError("Verification code has expired. Please start registration again to get a new code.");
+      return;
+    }
     if (!isValidOtpFormat(code)) {
       setError("Please enter the 6-digit verification code.");
       return;
@@ -101,6 +112,7 @@ export default function VerifyOtp() {
     } catch (err) {
       if (err instanceof AuthError) {
         if (err.status === 409) setAccountExists(true);
+        if (shouldRestartOtpFlow(err.status, err.message)) setRequiresRestart(true);
         // NOTE: a verify 429 carries the dead OTP's remaining lifetime, NOT
         // a resend cooldown — it must never block the resend button, which
         // is the only recovery path after exhausted attempts. The resend
@@ -128,13 +140,15 @@ export default function VerifyOtp() {
   };
 
   const handleResend = async () => {
-    if (resending || busy || cooldown > 0) return;
+    if (resending || busy || cooldown > 0 || isExpired) return;
     setError("");
     setResending(true);
     try {
       await resendOtp(email);
       // A new OTP was issued: the old code is dead, so clear it (verifying
       // it would only burn an attempt) and restart both timers.
+      setRequiresRestart(false);
+      lastAutoSubmittedRef.current = "";
       setOtp("");
       saveOtpIssuedAt();
       setExpiresIn(OTP_VALIDITY_SECONDS);
@@ -143,6 +157,7 @@ export default function VerifyOtp() {
     } catch (err) {
       if (err instanceof AuthError) {
         setError(err.message);
+        if (shouldRestartOtpFlow(err.status, err.message)) setRequiresRestart(true);
         if (typeof err.retryAfterSeconds === "number") {
           setCooldown(err.retryAfterSeconds);
         }
@@ -168,34 +183,49 @@ export default function VerifyOtp() {
       </div>
 
       <form onSubmit={handleVerify} noValidate className="space-y-4">
-        <OtpInput id="verify-otp" value={otp} onChange={setOtp} disabled={busy} />
+        <OtpInput id="verify-otp" value={otp} onChange={setOtp} disabled={busy || isExpired} />
 
-        <p className={`text-center text-sm font-medium ${expiresIn > 0 ? "text-muted-foreground" : "text-error"}`}>
-          {expiresIn > 0 ? `Code expires in ${formatCountdownMMSS(expiresIn)}` : "Code expired"}
+        <p className={`text-center text-sm font-medium ${isExpired ? "text-error" : "text-muted-foreground"}`}>
+          {isExpired ? "Code expired" : `Code expires in ${formatCountdownMMSS(expiresIn)}`}
         </p>
 
         <AuthFormError message={error} />
 
-        <AuthSubmit busy={busy} busyLabel="Verifying..." disabled={busy || status === "loading" || otp.length !== OTP_LENGTH}>
+        <AuthSubmit
+          busy={busy}
+          busyLabel="Verifying..."
+          disabled={busy || status === "loading" || otp.length !== OTP_LENGTH || isExpired}
+        >
           Verify Email
         </AuthSubmit>
       </form>
 
       <div className="mt-4 text-center text-sm font-medium text-muted-foreground">
-        <p>Didn&apos;t receive the code?</p>
-        {cooldown > 0 ? (
-          // No live region: announcing every tick would spam screen readers.
-          // The resend button appearing when the cooldown ends is the signal.
-          <span className="mt-1 block">Resend in {formatCountdownMMSS(cooldown)}</span>
+        {isExpired ? (
+          <p>
+            This verification code can no longer be used.{" "}
+            <Link to="/register" className="font-semibold text-primary hover:underline">
+              Start registration again
+            </Link>
+          </p>
         ) : (
-          <button
-            type="button"
-            onClick={handleResend}
-            disabled={resending || busy}
-            className="mt-1 font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {resending ? "Sending..." : "Resend code"}
-          </button>
+          <>
+            <p>Didn&apos;t receive the code?</p>
+            {cooldown > 0 ? (
+              // No live region: announcing every tick would spam screen readers.
+              // The resend button appearing when the cooldown ends is the signal.
+              <span className="mt-1 block">Resend in {formatCountdownMMSS(cooldown)}</span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resending || busy}
+                className="mt-1 font-semibold text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {resending ? "Sending..." : "Resend code"}
+              </button>
+            )}
+          </>
         )}
       </div>
 

@@ -9,13 +9,11 @@ import {
   loginLimiter,
   refreshLimiter,
   registerInitiateLimiter,
-  registerLimiter,
   registerResendLimiter,
   registerVerifyLimiter,
 } from "../auth/middleware/rateLimit";
 import {
   initiateRegistration,
-  register,
   resendRegistrationOtp,
   verifyRegistration,
 } from "../auth/registration/registration.controller";
@@ -24,18 +22,15 @@ import { asyncHandler } from "../lib/api";
 const router = Router();
 
 // F3 public CSRF bootstrap: no session required, issues nothing but the
-// readable CSRF cookie. Register/login stay exempt (no victim session
-// exists pre-authentication); logout is CSRF-guarded (bumps sessionVersion).
+// readable CSRF cookie. Login and OTP registration stay exempt (no victim
+// session exists pre-authentication); logout is CSRF-guarded (bumps sessionVersion).
 router.get("/csrf", getCsrfToken);
-router.post("/register", registerLimiter, asyncHandler(register));
 router.post("/login", loginLimiter, asyncHandler(login));
-// Step 3 OTP registration (public, pre-session like register/login: no victim
-// session exists yet, so no requireCsrf; per-email cooldown + send budget are
-// enforced atomically in MongoDB inside the handlers).
+// Manual registration is OTP-gated (public, pre-session: no victim session
+// exists yet, so no requireCsrf; per-email cooldown + send budget are
+// enforced atomically in MongoDB inside the service).
 router.post("/register/initiate", registerInitiateLimiter, asyncHandler(initiateRegistration));
 router.post("/register/resend", registerResendLimiter, asyncHandler(resendRegistrationOtp));
-// Step 4 OTP verification (public, pre-session like initiate/resend; the
-// 5-attempt OTP budget is the per-email guessing cap).
 router.post("/register/verify", registerVerifyLimiter, asyncHandler(verifyRegistration));
 // Step 4: backend Google OAuth (public authorization-code flow). The callback
 // is a cross-site GET from Google carrying its own single-use state proof,

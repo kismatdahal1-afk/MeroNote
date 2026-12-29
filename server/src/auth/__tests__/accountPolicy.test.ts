@@ -13,12 +13,15 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { Request, Response } from "express";
 import { env } from "../../config/env";
 import { User } from "../../models/user.model";
+import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { RefreshToken } from "../../models/refreshToken.model";
 import { login } from "../controllers/auth.controller";
 import { googleCallback } from "../google/google.controller";
 import { OAUTH_STATE_COOKIE, exchangeGoogleCode, verifyGoogleIdentity } from "../google/google.oauth";
-import { register } from "../registration/registration.controller";
+import { initiateRegistration } from "../registration/registration.controller";
+import { sendRegistrationOtpEmail } from "../../email/gmail";
 
+vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));
 vi.mock("../google/google.oauth", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../google/google.oauth")>();
   return { ...actual, exchangeGoogleCode: vi.fn(), verifyGoogleIdentity: vi.fn() };
@@ -26,6 +29,7 @@ vi.mock("../google/google.oauth", async (importOriginal) => {
 
 const mockedExchange = exchangeGoogleCode as unknown as ReturnType<typeof vi.fn>;
 const mockedVerify = verifyGoogleIdentity as unknown as ReturnType<typeof vi.fn>;
+const mockedSend = sendRegistrationOtpEmail as unknown as ReturnType<typeof vi.fn>;
 
 interface CapturedCookie {
   value: string;
@@ -138,30 +142,35 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await User.deleteMany({});
+  await PendingRegistration.deleteMany({});
   await RefreshToken.deleteMany({});
   vi.clearAllMocks();
+  mockedSend.mockReset();
+  mockedSend.mockResolvedValue(undefined);
 });
 
 describe("password registration policy", () => {
-  it("creates a password user with default provider and no googleId", async () => {
+  it("stages a password pending registration without creating a user or session", async () => {
     const res = fakeRes();
-    await register(
+    await initiateRegistration(
       bodyReq({ name: "Manual", email: "Manual@Example.com", password: "Password-123@", confirmPassword: "Password-123@" }),
       res as unknown as Response,
     );
-    expect(res.statusCode).toBe(201);
-    const stored = await authSnapshot("manual@example.com");
-    expect(stored).toMatchObject({ authProvider: "password", email: "manual@example.com", name: "Manual" });
-    expect(stored?.googleId).toBeUndefined();
-    expect(typeof stored?.passwordHash).toBe("string");
-    expect(res.cookies.meronote_session?.options.httpOnly).toBe(true);
+    expect(res.statusCode).toBe(200);
+    expect(mockedSend).toHaveBeenCalledTimes(1);
+    expect(await User.countDocuments({})).toBe(0);
+    const pending = await PendingRegistration.findOne({ email: "manual@example.com" }).select("+passwordHash").lean().exec();
+    expect(pending).not.toBeNull();
+    expect(pending?.name).toBe("Manual");
+    expect(pending?.passwordHash).toMatch(/^\$2[aby]\$/);
+    expectNoSession(res);
   });
 
   it("rejects a duplicate password email without touching the account", async () => {
     await User.create({ name: "Manual", email: "dup@example.com", passwordHash: "original-hash", role: "USER" });
     const before = await authSnapshot("dup@example.com");
     const res = fakeRes();
-    await register(
+    await initiateRegistration(
       bodyReq({ name: "Other", email: "dup@example.com", password: "Password-123@", confirmPassword: "Password-123@" }),
       res as unknown as Response,
     );
@@ -169,6 +178,8 @@ describe("password registration policy", () => {
     expect(res.body).toEqual({ status: "error", message: "An account with this email already exists." });
     expect(await authSnapshot("dup@example.com")).toEqual(before);
     expect(await User.countDocuments({ email: "dup@example.com" })).toBe(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(mockedSend).not.toHaveBeenCalled();
     expectNoSession(res);
   });
 
@@ -176,25 +187,29 @@ describe("password registration policy", () => {
     await User.create({ name: "G User", email: "gowned@example.com", authProvider: "google", googleId: "sub-owned" });
     const before = await authSnapshot("gowned@example.com");
     const res = fakeRes();
-    await register(
+    await initiateRegistration(
       bodyReq({ name: "Manual", email: "gowned@example.com", password: "Password-123@", confirmPassword: "Password-123@" }),
       res as unknown as Response,
     );
     expect(res.statusCode).toBe(409);
     expect(await authSnapshot("gowned@example.com")).toEqual(before);
     expect(await User.countDocuments({ email: "gowned@example.com" })).toBe(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(mockedSend).not.toHaveBeenCalled();
     expectNoSession(res);
   });
 
   it("treats case-variant emails as the same account", async () => {
     await User.create({ name: "Manual", email: "case@example.com", passwordHash: "original-hash", role: "USER" });
     const res = fakeRes();
-    await register(
+    await initiateRegistration(
       bodyReq({ name: "Other", email: "CASE@EXAMPLE.COM", password: "Password-123@", confirmPassword: "Password-123@" }),
       res as unknown as Response,
     );
     expect(res.statusCode).toBe(409);
     expect(await User.countDocuments({ email: "case@example.com" })).toBe(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(mockedSend).not.toHaveBeenCalled();
     expectNoSession(res);
   });
 });

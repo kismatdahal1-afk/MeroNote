@@ -3,8 +3,8 @@
  *
  * Locks the product rules: minimum 8 characters, at least one lowercase,
  * uppercase, digit, and special character, with no whitespace anywhere.
- * The shared validator serves both legacy `register` and OTP `initiate`,
- * so the matrix asserts both entry points enforce the identical contract.
+ * The validator serves the OTP initiate endpoint, so the matrix asserts the
+ * contract there and guarantees no pending/user state exists on rejection.
  */
 
 import { MongoMemoryServer } from "mongodb-memory-server";
@@ -14,7 +14,8 @@ import type { Request, Response } from "express";
 import { User } from "../../models/user.model";
 import { PendingRegistration } from "../../models/pendingRegistration.model";
 import { env } from "../../config/env";
-import { initiateRegistration, register } from "../registration/registration.controller";
+import { initiateRegistration } from "../registration/registration.controller";
+import { verifyPassword } from "../security/password";
 import { sendRegistrationOtpEmail } from "../../email/gmail";
 
 vi.mock("../../email/gmail", () => ({ sendRegistrationOtpEmail: vi.fn() }));
@@ -107,37 +108,54 @@ describe("registration password strength", () => {
     ["Kismat123", WEAK],
     ["Kismat 12@", NO_SPACES],
     ["Sh0@abc", TOO_SHORT],
-  ])("register(%s) → %s", async (password, message) => {
-    const res = await attempt(register, password);
+  ])("initiate(%s) → %s", async (password, message) => {
+    const res = await attempt(initiateRegistration, password);
     if (message === null) {
-      expect(res.statusCode).toBe(201);
+      expect(res.statusCode).toBe(200);
+      expect(await PendingRegistration.countDocuments({})).toBe(1);
+      expect(await User.countDocuments({})).toBe(0);
     } else {
       expect(res.statusCode).toBe(400);
       expect(res.body).toMatchObject({ status: "error", message });
+      expect(await PendingRegistration.countDocuments({})).toBe(0);
       expect(await User.countDocuments({})).toBe(0);
+      expect(mockedSend).not.toHaveBeenCalled();
     }
+  });
+
+  it("rejects overlong passwords with a distinct message", async () => {
+    const res = await attempt(initiateRegistration, `Aa1!${"x".repeat(125)}`);
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toMatchObject({ status: "error", message: "Password must be at most 128 characters." });
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(mockedSend).not.toHaveBeenCalled();
   });
 
   it("rejects tabs, newlines, and interior whitespace", async () => {
     for (const [index, password] of ["Kismat\t12@", "Kismat\n12@", "Kis mat12@"].entries()) {
-      const res = await attempt(register, password, password, `ws${index}@example.com`);
+      const res = await attempt(initiateRegistration, password, password, `ws${index}@example.com`);
       expect(res.statusCode).toBe(400);
       expect(res.body).toMatchObject({ status: "error", message: NO_SPACES });
       expect(await User.countDocuments({ email: `ws${index}@example.com` })).toBe(0);
     }
     expect(await User.countDocuments({})).toBe(0);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+    expect(mockedSend).not.toHaveBeenCalled();
   });
 
   it("trims edge whitespace before validation so it can never persist", async () => {
     const res = fakeRes();
-    await register(
+    await initiateRegistration(
       bodyReq({ name: "Manual", email: "trimmed@example.com", password: "  Kismat12@  ", confirmPassword: "  Kismat12@  " }),
       res as unknown as Response,
     );
     // Both sides trim identically (login included), so the stored hash
     // always corresponds to the trimmed value — no whitespace survives.
-    expect(res.statusCode).toBe(201);
-    expect(await User.countDocuments({ email: "trimmed@example.com" })).toBe(1);
+    expect(res.statusCode).toBe(200);
+    expect(await User.countDocuments({ email: "trimmed@example.com" })).toBe(0);
+    const pending = await PendingRegistration.findOne({ email: "trimmed@example.com" }).select("+passwordHash").lean().exec();
+    expect(pending).not.toBeNull();
+    expect(await verifyPassword("Kismat12@", pending?.passwordHash as string)).toBe(true);
   });
 
   it("enforces the identical contract on the OTP initiation path", async () => {

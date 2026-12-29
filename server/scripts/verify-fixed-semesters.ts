@@ -32,6 +32,7 @@ import { createApp } from "../src/app";
 import { env } from "../src/config/env";
 import { connectDb, disconnectDb } from "../src/db/connection";
 import { useTestDatabase } from "./testDb";
+import { registerViaOtp } from "./registrationTestHelper";
 import { Semester } from "../src/models/index";
 import { FIXED_SEMESTERS, ensureFixedSemesters } from "../src/seed/fixedSemesters";
 import { User } from "../src/models/index";
@@ -85,17 +86,25 @@ async function main(): Promise<void> {
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const call = async (method: string, path: string, cookie: string | null, body?: unknown): Promise<{ status: number; json: any }> => {
     const init: RequestInit = { method, headers: {} };
-    if (cookie) (init.headers as Record<string, string>).cookie = cookie;
+    const headers = init.headers as Record<string, string>;
+    if (cookie) headers.cookie = cookie;
+    const csrf = cookie?.match(/(?:^|;\s*)meronote_csrf=([^;]+)/)?.[1] ?? "";
+    if (csrf && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") headers["x-csrf-token"] = csrf;
     if (body !== undefined) {
-      (init.headers as Record<string, string>)["content-type"] = "application/json";
+      headers["content-type"] = "application/json";
       init.body = JSON.stringify(body);
     }
     const res = await fetch(`${base}${path}`, init);
     return { status: res.status, json: await res.json().catch(() => null) };
   };
-  const cookieOf = (setCookie: string | null): string => (setCookie ? setCookie.split(";")[0] : "");
+  const cookieOf = (setCookie: string | null): string => {
+    if (!setCookie) return "";
+    const session = setCookie.match(/meronote_session=([^;]+)/)?.[1] ?? "";
+    const csrf = setCookie.match(/meronote_csrf=([^;]+)/)?.[1] ?? "";
+    return `meronote_session=${session}; meronote_csrf=${csrf}`;
+  };
   const register = async (email: string): Promise<void> => {
-    const res = await call("POST", "/api/auth/register", null, { name: "Fixed User", email, password: "Fixed-test-123@", confirmPassword: "Fixed-test-123@" });
+    const res = await registerViaOtp(base, { name: "Fixed User", email, password: "Fixed-test-123@", confirmPassword: "Fixed-test-123@" });
     if (res.status !== 201) throw new Error(`fixture register failed: ${res.status}`);
   };
   await register("fixedadmin@example.com");

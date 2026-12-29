@@ -116,6 +116,14 @@ export function shouldAutoSubmitOtp(otp: string, busy: boolean, lastAutoSubmitte
 }
 
 /**
+ * A 400 meaning this pending OTP can never be verified or resent again
+ * (expired, already consumed, or removed). Only a fresh registration helps.
+ */
+export function shouldRestartOtpFlow(status: number, message: string): boolean {
+  return status === 400 && /expired|already been used|no pending verification/i.test(message);
+}
+
+/**
  * Distribute pasted digits across the OTP boxes starting at the focused box.
  * Only numeric digits participate; the result stays within OTP_LENGTH. When
  * the prefix before the focused box is intact it is preserved (so pasting

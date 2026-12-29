@@ -8,6 +8,8 @@ if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = "verify-refresh-only-test-secret";
 }
 
+import { registerViaOtp } from "./registrationTestHelper";
+
 /**
  * F4 refresh-token verification: `npx tsx scripts/verify-refresh.ts`
  *
@@ -105,7 +107,7 @@ async function main(): Promise<void> {
       return { status: res.status, json: await res.json().catch(() => ({})), setCookie: res.headers.get("set-cookie") };
     };
     const registerUser = async (email: string): Promise<Jar> => {
-      const r = await req("POST", "/api/auth/register", { "content-type": "application/json" }, {
+      const r = await registerViaOtp(base, {
         name: "Refresh User",
         email,
         password: "Study-hard-123@",
@@ -125,7 +127,7 @@ async function main(): Promise<void> {
     };
 
     // ── Test 1: login issues both credentials, SafeUser-compatible body ──
-    const reg = await req("POST", "/api/auth/register", { "content-type": "application/json" }, {
+    const reg = await registerViaOtp(base, {
       name: "Refresh User",
       email: "refresh@example.com",
       password: "Study-hard-123@",

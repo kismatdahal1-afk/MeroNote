@@ -336,8 +336,9 @@ describe("POST /register/verify User races", () => {
     expect(await User.countDocuments({})).toBe(0);
   });
 
-  it("propagates unexpected User.create failures without a session", async () => {
+  it("restores the pending registration after an unexpected User.create failure", async () => {
     const otp = await initiate();
+    const before = await pendingSecrets(VALID.email);
     const spy = vi.spyOn(User, "create").mockRejectedValueOnce(new Error("db down"));
     const res = fakeRes();
     try {
@@ -349,6 +350,46 @@ describe("POST /register/verify User races", () => {
     }
     expect(Object.keys(res.cookies)).toHaveLength(0);
     expect(await User.countDocuments({})).toBe(0);
+
+    // Recovery: the consumed snapshot is restored, so the same valid OTP can
+    // still finish account creation once the unexpected failure clears.
+    const after = await pendingSecrets(VALID.email);
+    expect(after?.otpHash).toBe(before?.otpHash);
+    expect(after?.passwordHash).toBe(before?.passwordHash);
+
+    const retry = fakeRes();
+    await verifyRegistration(bodyReq({ email: VALID.email, otp }), retry as unknown as Response);
+    expect(retry.statusCode).toBe(201);
+    expect(await User.countDocuments({ email: VALID.email })).toBe(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
+  });
+
+  it("restores the pending registration when the post-consume duplicate lookup fails", async () => {
+    const otp = await initiate();
+    const before = await pendingSecrets(VALID.email);
+    const spy = vi.spyOn(User, "findOne").mockImplementationOnce(() => {
+      throw new Error("lookup failed");
+    });
+    const res = fakeRes();
+    try {
+      await expect(
+        verifyRegistration(bodyReq({ email: VALID.email, otp }), res as unknown as Response),
+      ).rejects.toThrow("lookup failed");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(Object.keys(res.cookies)).toHaveLength(0);
+    expect(await User.countDocuments({})).toBe(0);
+
+    const after = await pendingSecrets(VALID.email);
+    expect(after?.otpHash).toBe(before?.otpHash);
+    expect(after?.passwordHash).toBe(before?.passwordHash);
+
+    const retry = fakeRes();
+    await verifyRegistration(bodyReq({ email: VALID.email, otp }), retry as unknown as Response);
+    expect(retry.statusCode).toBe(201);
+    expect(await User.countDocuments({ email: VALID.email })).toBe(1);
+    expect(await PendingRegistration.countDocuments({})).toBe(0);
   });
 
   it("returns 500 without claiming success when session issuance fails", async () => {
