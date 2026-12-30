@@ -248,7 +248,9 @@ export async function sendRegistrationOtpEmail(input: RegistrationOtpEmail): Pro
     logOtpSendFailure({ errorType: "configuration", statusCode: null });
     throw new EmailProviderError("configuration", "Email provider is not configured.");
   }
-  const oauth = new OAuth2Client(env.gmailOAuthClientId, env.gmailOAuthClientSecret);
+  const oauth = new OAuth2Client(env.gmailOAuthClientId, env.gmailOAuthClientSecret, {
+    scopes: ['https://www.googleapis.com/auth/gmail.send'],
+  });
   oauth.setCredentials({ refresh_token: env.gmailOAuthRefreshToken });
   const gmail = google.gmail({ version: "v1", auth: oauth });
   // Pre-flight: verify the OAuth token is valid for the configured Gmail user.
