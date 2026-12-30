@@ -248,22 +248,10 @@ export async function sendRegistrationOtpEmail(input: RegistrationOtpEmail): Pro
     logOtpSendFailure({ errorType: "configuration", statusCode: null });
     throw new EmailProviderError("configuration", "Email provider is not configured.");
   }
-  const oauth = new OAuth2Client(env.gmailOAuthClientId, env.gmailOAuthClientSecret, {
-    scopes: ['https://www.googleapis.com/auth/gmail.send'],
-  });
+  const oauth = new OAuth2Client(env.gmailOAuthClientId, env.gmailOAuthClientSecret);
+  oauth.setScopes(['https://www.googleapis.com/auth/gmail.send']);
   oauth.setCredentials({ refresh_token: env.gmailOAuthRefreshToken });
   const gmail = google.gmail({ version: "v1", auth: oauth });
-  // Pre-flight: verify the OAuth token is valid for the configured Gmail user.
-  try {
-    await gmail.users.getProfile();
-  } catch (profileErr) {
-    const profileErrMsg = (profileErr as Error).message;
-    logOtpSendFailure({ errorType: "provider_rejection", statusCode: null, providerErrorName: profileErrMsg ? profileErrMsg.substring(0, 200) : undefined });
-    throw new EmailProviderError("provider_rejection", "Gmail API token validation failed.", {
-      statusCode: null,
-      providerErrorName: profileErrMsg ? profileErrMsg.substring(0, 200) : undefined,
-    });
-  }
   const raw = encodeMimeMessage(buildOtpMimeMessage(input.to, input.otp));
   try {
     await gmail.users.messages.send({ userId: "me", requestBody: { raw } }, { timeout: GMAIL_API_TIMEOUT_MS });
