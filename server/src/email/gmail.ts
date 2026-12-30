@@ -239,6 +239,11 @@ export function encodeMimeMessage(mime: string): string {
 
 /** Send the registration OTP to `to`. Never logs the OTP or credentials. */
 export async function sendRegistrationOtpEmail(input: RegistrationOtpEmail): Promise<void> {
+  // Diagnostic: report only whether each required variable is present (true/false),
+  // never its value — this helps operators confirm configuration without leaking secrets.
+  const gmailConfigPresent =
+    !!(env.gmailUser && env.gmailOAuthClientId && env.gmailOAuthClientSecret && env.gmailOAuthRefreshToken);
+  console.error("[OTP][Diagnostics] Gmail config present:", gmailConfigPresent);
   if (!env.gmailUser || !env.gmailOAuthClientId || !env.gmailOAuthClientSecret || !env.gmailOAuthRefreshToken) {
     logOtpSendFailure({ errorType: "configuration", statusCode: null });
     throw new EmailProviderError("configuration", "Email provider is not configured.");
@@ -246,6 +251,17 @@ export async function sendRegistrationOtpEmail(input: RegistrationOtpEmail): Pro
   const oauth = new OAuth2Client(env.gmailOAuthClientId, env.gmailOAuthClientSecret);
   oauth.setCredentials({ refresh_token: env.gmailOAuthRefreshToken });
   const gmail = google.gmail({ version: "v1", auth: oauth });
+  // Pre-flight: verify the OAuth token is valid for the configured Gmail user.
+  try {
+    await gmail.users.getProfile();
+  } catch (profileErr) {
+    const profileErrMsg = (profileErr as Error).message;
+    logOtpSendFailure({ errorType: "provider_rejection", statusCode: null, providerErrorName: profileErrMsg ? profileErrMsg.substring(0, 200) : undefined });
+    throw new EmailProviderError("provider_rejection", "Gmail API token validation failed.", {
+      statusCode: null,
+      providerErrorName: profileErrMsg ? profileErrMsg.substring(0, 200) : undefined,
+    });
+  }
   const raw = encodeMimeMessage(buildOtpMimeMessage(input.to, input.otp));
   try {
     await gmail.users.messages.send({ userId: "me", requestBody: { raw } }, { timeout: GMAIL_API_TIMEOUT_MS });
@@ -264,6 +280,8 @@ export async function sendRegistrationOtpEmail(input: RegistrationOtpEmail): Pro
           : "unexpected";
     const providerErrorName = safeProviderErrorName(code) ?? errorNameOf(err);
     logOtpSendFailure({ errorType, statusCode, providerErrorName });
+    console.error("[OTP][Gmail] Provider error code:", code);
+    console.error("[OTP][Gmail] Provider error message:", (err as Error).message?.substring(0, 200));
     throw new EmailProviderError(errorType, "Failed to send verification email.", {
       statusCode,
       providerErrorName,
