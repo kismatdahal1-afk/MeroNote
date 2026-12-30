@@ -88,7 +88,7 @@ describe("Gmail API provider", () => {
   it("sends via users.messages.send with OAuth2 and a bounded timeout", async () => {
     await sendRegistrationOtpEmail({ to: "user@example.com", otp: "123456" });
     expect(MockedOAuth2Client).toHaveBeenCalledWith(TEST_ENV.gmailOAuthClientId, TEST_ENV.gmailOAuthClientSecret);
-    expect(setCredentialsMock).toHaveBeenCalledWith({ refresh_token: TEST_ENV.gmailOAuthRefreshToken });
+    expect(setCredentialsMock).toHaveBeenCalledWith({ refresh_token: TEST_ENV.gmailOAuthRefreshToken, scope: 'https://www.googleapis.com/auth/gmail.send' });
     expect(MockedGmail).toHaveBeenCalledTimes(1);
     expect(sendMock).toHaveBeenCalledTimes(1);
     const [params, options] = sendMock.mock.calls[0] as [
